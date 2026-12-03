@@ -11,9 +11,9 @@ export default async function AperturaIndexPage() {
 
   if (errorSesion || rol !== "admin") {
     return (
-      <div className="card" style={{ maxWidth: 480 }}>
-        Solo el rol <b>admin</b> puede cargar saldos de apertura.
-      </div>
+      <div className="pantalla"><div className="card tarjeta angosta">
+        <span>Solo el rol <b>admin</b> puede cargar saldos de apertura.</span>
+      </div></div>
     );
   }
 
@@ -27,14 +27,10 @@ export default async function AperturaIndexPage() {
 
   if (!siguiente) {
     return (
-      <div className="card" style={{ maxWidth: 480 }}>
+      <div className="pantalla"><div className="card tarjeta angosta">
         <b>Todos los clientes tienen su saldo de apertura cargado.</b>
-        <div style={{ marginTop: 8 }}>
-          <a href="/clientes" className="btn-link">
-            Ir a la lista de clientes →
-          </a>
-        </div>
-      </div>
+        <a href="/clientes" className="lk">Ir a la lista de clientes →</a>
+      </div></div>
     );
   }
 

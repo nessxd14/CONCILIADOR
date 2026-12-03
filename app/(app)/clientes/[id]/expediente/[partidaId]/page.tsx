@@ -13,8 +13,7 @@ import { HistorialPartida } from "@/components/HistorialPartida";
 import { DetalleCobrosPartida } from "@/components/DetalleCobrosPartida";
 import { cantidadDocumento, etiquetasOrigen, lineasVigentes, resumenHitoOrigen, type OrigenExpediente } from "@/lib/expediente-origen";
 import { useHermesRefresh } from "@/lib/supabase/use-refresh";
-import { puedeRegistrarFechas, puedeGestionarEvidencia, puedeConfirmarPagos } from "@/lib/roles";
-import { subirEvidencia, validarArchivo } from "@/lib/uploads";
+import { puedeRegistrarFechas, puedeConfirmarPagos } from "@/lib/roles";
 import { diasDesde, hoyLocal, formatDiaMes } from "@/lib/fechas";
 import type { Documento, Hito, PartidaAbierta, VCotizacionHermes, VPedidoLineaHermes } from "@/lib/types";
 
@@ -67,16 +66,11 @@ export default function ExpedientePage() {
   const [esGerente, setEsGerente] = useState(false);
   const [origenCancelado, setOrigenCancelado] = useState(false);
   const [puedeFechas, setPuedeFechas] = useState(false);
-  const [puedeSubirArchivo, setPuedeSubirArchivo] = useState(false);
   const [usuario, setUsuario] = useState("desconocido");
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [errorHitos, setErrorHitos] = useState<string | null>(null);
   const [acciones, setAcciones] = useState<Record<string, EstadoAccion>>({});
-  const [notas, setNotas] = useState<Record<number, string>>({});
-
-  const [subiendoDocumento, setSubiendoDocumento] = useState<Record<number, boolean>>({});
-  const [errorSubidaDocumento, setErrorSubidaDocumento] = useState<Record<number, string | null>>({});
 
   const [despacho, setDespacho] = useState<{ despachado_en: string; despachado_sincronizando: boolean } | null>(null);
 
@@ -139,7 +133,6 @@ export default function ExpedientePage() {
     const operable = !["ANULADA", "CANCELADA"].includes(partidaRes.data.estado);
     setEsGerente(puedeConfirmarPagos(rol) && operable);
     setPuedeFechas(puedeRegistrarFechas(rol) && partidaRes.data.estado === "ABIERTA");
-    setPuedeSubirArchivo(puedeGestionarEvidencia(rol) && operable);
     setPartida(partidaRes.data as PartidaAbierta);
     setOrigen((origenRes.data ?? null) as OrigenExpediente | null);
     setErrorOrigen(partidaRes.data.cliente_categoria === "MAYORISTA" ? origenRes.error?.message ?? null : null);
@@ -195,8 +188,7 @@ export default function ExpedientePage() {
   }, [supabase, partidaId]);
 
   useHermesRefresh(cargar, !cargando && !modalOrigenAbierto && !mostrarFormEntrega && !mostrarFormFactura
-    && !modalAnularAbierto && !modalPartirAbierto && !Object.values(subiendoDocumento).some(Boolean)
-    && !Object.values(notas).some(n => n.trim().length > 0));
+    && !modalAnularAbierto && !modalPartirAbierto);
 
   async function cargarDetallePedido(pedidoId: number | null) {
     if (pedidoId == null) { setLineasPedido([]); setCotizacion(null); return; }
@@ -233,53 +225,8 @@ export default function ExpedientePage() {
   const lineasActivas = lineasVigentes(lineasPedido);
   const lineasHistoricas = lineasPedido.filter(l => !lineasActivas.includes(l));
 
-  const hitoBloqueado = hitos.find((h) => h.habilitantes_pendientes > 0);
-  const docBloqueante = hitoBloqueado
-    ? (documentosPorHito[hitoBloqueado.id] ?? []).find(
-        (d) => d.tipo === "HABILITANTE" && d.estado !== "APROBADO"
-      )
-    : null;
-
   function setAccion(key: string, estado: EstadoAccion) {
     setAcciones((prev) => ({ ...prev, [key]: estado }));
-  }
-
-  async function revisar(doc: Documento, aprobado: boolean) {
-    const key = `doc-${doc.id}`;
-    setAccion(key, { cargando: true, error: null });
-
-    const { error } = await supabase.rpc("revisar_documento", {
-      p_documento_id: doc.id,
-      p_aprobado: aprobado,
-      p_usuario: usuario,
-      p_notas: notas[doc.id]?.trim() || null,
-    });
-
-    if (error) {
-      setAccion(key, { cargando: false, error: error.message });
-      return;
-    }
-
-    setAccion(key, { cargando: false, error: null });
-    await cargar();
-  }
-
-  async function completar(hito: HitoConPendientes) {
-    const key = `hito-${hito.id}`;
-    setAccion(key, { cargando: true, error: null });
-
-    const { error } = await supabase.rpc("completar_hito", {
-      p_hito_id: hito.id,
-      p_usuario: usuario,
-    });
-
-    if (error) {
-      setAccion(key, { cargando: false, error: error.message });
-      return;
-    }
-
-    setAccion(key, { cargando: false, error: null });
-    await cargar();
   }
 
   async function verDocumento(doc: Documento) {
@@ -309,46 +256,6 @@ export default function ExpedientePage() {
     } else {
       window.open(data.signedUrl, "_blank", "noopener,noreferrer");
     }
-  }
-
-  /**
-   * Segundo camino de carga, además del de los agentes de Telegram: acá el
-   * archivo lo sube un admin/gerente a mano desde el Conciliador. evidencia
-   * guarda la metadata rica (nombre, mime, tamaño) aunque documento no tenga
-   * una columna que la referencie — subir_documento sigue siendo la única
-   * fuente de verdad sobre estado/storage_path del documento.
-   */
-  async function subirDocumento(doc: Documento, file: File) {
-    const errorValidacion = validarArchivo(file);
-    if (errorValidacion) {
-      setErrorSubidaDocumento((prev) => ({ ...prev, [doc.id]: errorValidacion }));
-      return;
-    }
-
-    setSubiendoDocumento((prev) => ({ ...prev, [doc.id]: true }));
-    setErrorSubidaDocumento((prev) => ({ ...prev, [doc.id]: null }));
-
-    const subida = await subirEvidencia(supabase, `expediente/${doc.id}`, file, usuario);
-    if (subida.error || !subida.data) {
-      setErrorSubidaDocumento((prev) => ({ ...prev, [doc.id]: subida.error ?? "No se pudo subir el archivo." }));
-      setSubiendoDocumento((prev) => ({ ...prev, [doc.id]: false }));
-      return;
-    }
-
-    const { error } = await supabase.rpc("subir_documento", {
-      p_documento_id: doc.id,
-      p_storage_path: subida.data.storagePath,
-      p_usuario: usuario,
-    });
-
-    if (error) {
-      setErrorSubidaDocumento((prev) => ({ ...prev, [doc.id]: error.message }));
-      setSubiendoDocumento((prev) => ({ ...prev, [doc.id]: false }));
-      return;
-    }
-
-    setSubiendoDocumento((prev) => ({ ...prev, [doc.id]: false }));
-    await cargar();
   }
 
   async function registrarFechas(entrega: string | null, factura: string | null, cuf: string | null) {
@@ -720,23 +627,13 @@ export default function ExpedientePage() {
         <div style={{ color: "var(--muted)", marginBottom: 16, fontSize: 12.5 }}>Cargando detalle del pedido…</div>
       )}
 
-      {hitoBloqueado && docBloqueante && (
-        <a href={`#hito-${hitoBloqueado.id}`} className="banner-alerta" style={{ marginBottom: 16, textDecoration: "none", color: "inherit" }}>
-          <div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: "var(--alerta)" }}>{estadoPago?.registrado.gt(0) ? "Documentación pendiente del expediente" : "Esto frena el cobro"}</div>
-            <div style={{ fontSize: 12.5, marginTop: 2 }}>
-              Falta {docBloqueante.estado === "RECHAZADO" ? "resolver" : "aprobar"}: <b>{docBloqueante.etiqueta}</b> ({hitoBloqueado.nombre})
-            </div>
-          </div>
-        </a>
-      )}
+      <h2 style={{ fontSize: 15, fontWeight: 700, margin: "20px 0 4px" }}>Historial del expediente anterior</h2>
+      <p className="field-hint">Solo lectura. Los documentos nuevos se cargan por pedido, en el Seller o en <Link href="/documentos" className="btn-link">Documentos</Link>.</p>
 
       <div className="timeline">
         {hitos.map((h) => {
           const docs = documentosPorHito[h.id] ?? [];
-          const accionHito = acciones[`hito-${h.id}`];
           const pagoRegistrado = h.nombre === "Pago" && estadoPago?.registrado.gt(0) ? estadoPago : null;
-          const puedeCompletar = !h.origen_sistema && esGerente && !origenCancelado && h.estado === "PENDIENTE" && h.habilitantes_pendientes === 0;
 
           return (
             <div key={h.id} id={`hito-${h.id}`} className="timeline-hito">
@@ -748,15 +645,9 @@ export default function ExpedientePage() {
                     {pagoRegistrado ? pagoRegistrado.etiqueta : h.origen_estado ? h.estado === "PENDIENTE" && ["COMPLETO", "NO_APLICA"].includes(h.origen_estado) ? "Respaldo pendiente" : etiquetasOrigen[h.origen_estado] : h.estado}
                   </span>
                 </div>
-                {puedeCompletar && (
-                  <button type="button" className="btn btn-orange" disabled={accionHito?.cargando} onClick={() => completar(h)}>
-                    {accionHito?.cargando ? "Completando…" : "Marcar completo"}
-                  </button>
-                )}
               </div>
               {pagoRegistrado && <p className="origen-hito"><strong>{pagoRegistrado.titulo}</strong> · {pagoRegistrado.mensaje}<br />Respaldo documental: {h.estado === "COMPLETO" ? "completo" : "pendiente"}.</p>}
               {h.origen_sistema && h.origen_datos && <p className="origen-hito"><strong>{h.origen_sistema === "SELLER" ? "Desde Seller" : "Desde almacén"}</strong> · {resumenHitoOrigen(h.nombre, h.origen_datos)}</p>}
-              {accionHito?.error && <div className="field-error" style={{ marginTop: 6 }}>{accionHito.error}</div>}
 
               {docs.map((d) => {
                 const accionDoc = acciones[`doc-${d.id}`];
@@ -769,64 +660,12 @@ export default function ExpedientePage() {
                         <span className="badge" style={{ marginLeft: 8 }}>{d.tipo}</span>
                         <span style={{ fontSize: 11, color: "var(--muted)", marginLeft: 8 }}>{h.origen_sistema && d.tipo === "ANEXO" && d.estado === "PENDIENTE" ? "Sin adjunto (opcional)" : d.estado}</span>
                       </div>
-                      <div style={{ display: "flex", gap: 8 }}>
-                        {d.storage_path && (
-                          <button type="button" className="btn btn-secondary" onClick={() => verDocumento(d)}>
-                            Ver
-                          </button>
-                        )}
-                        {esGerente && !origenCancelado && d.estado === "SUBIDO" && (
-                          <>
-                            <button
-                              type="button"
-                              className="btn btn-secondary"
-                              disabled={accionDoc?.cargando}
-                              onClick={() => revisar(d, true)}
-                            >
-                              Aprobar
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary"
-                              style={{ borderColor: "var(--alerta)", color: "var(--alerta)" }}
-                              disabled={accionDoc?.cargando}
-                              onClick={() => revisar(d, false)}
-                            >
-                              Rechazar
-                            </button>
-                          </>
-                        )}
-                      </div>
+                      {d.storage_path && (
+                        <button type="button" className="btn btn-secondary" onClick={() => verDocumento(d)}>
+                          Ver
+                        </button>
+                      )}
                     </div>
-                    {esGerente && !origenCancelado && d.estado === "SUBIDO" && (
-                      <input
-                        className="input"
-                        placeholder="Notas (opcional, para aprobar o rechazar)"
-                        style={{ marginTop: 6, height: 32, fontSize: 12 }}
-                        value={notas[d.id] ?? ""}
-                        onChange={(e) => setNotas((prev) => ({ ...prev, [d.id]: e.target.value }))}
-                      />
-                    )}
-                    {puedeSubirArchivo && !origenCancelado && (d.estado === "PENDIENTE" || d.estado === "RECHAZADO") && (
-                      <div style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 8 }}>
-                        <input
-                          type="file"
-                          aria-label={`Adjuntar ${d.etiqueta}${h.origen_sistema && d.tipo === "ANEXO" ? " (opcional)" : ""}`}
-                          accept="image/jpeg,image/png,image/webp,application/pdf"
-                          className="subida-input"
-                          disabled={subiendoDocumento[d.id]}
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            e.target.value = "";
-                            if (file) subirDocumento(d, file);
-                          }}
-                        />
-                        {subiendoDocumento[d.id] && <span style={{ fontSize: 11.5, color: "var(--muted)" }}>Subiendo…</span>}
-                      </div>
-                    )}
-                    {errorSubidaDocumento[d.id] && (
-                      <div className="subida-error">{errorSubidaDocumento[d.id]}</div>
-                    )}
                     {d.notas && <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>Nota: {d.notas}</div>}
                     {accionDoc?.error && <div className="field-error" style={{ marginTop: 4 }}>{accionDoc.error}</div>}
                   </div>

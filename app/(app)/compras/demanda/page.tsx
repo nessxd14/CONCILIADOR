@@ -35,13 +35,10 @@ export default function DemandaPage() {
   if (acceso === "no") return <AccessNotice message="Solo Rony y Ness ven la demanda de clientes." />;
 
   return (
-    <div className="demanda-page">
-      <span className="breadcrumb">Compras › Demanda de clientes</span>
-      <header className="page-header">
-        <div>
-          <h1 className="page-title">Lo que nos piden</h1>
-          <p className="page-sub">Anotado por quienes atienden clientes · últimos 30 días · ordenado por cuántas veces se pidió</p>
-        </div>
+    <div className="pantalla demanda-page">
+      <header className="col">
+        <h1 className="h1 solo-escritorio">Lo que nos piden</h1>
+        <span className="mu">Anotado por quienes atienden clientes · últimos 30 días · ordenado por cuántas veces se pidió</span>
       </header>
 
       <div className="demanda-filtros">

@@ -46,7 +46,9 @@ describe("contadores de las pestañas", () => {
       { cliente_id: 2, cliente: "B", categoria: "CORPORATIVO", saldo_confirmado: "0", monto_en_revision: "0" },
       { cliente_id: 3, cliente: "C", categoria: "MAYORISTA", saldo_confirmado: "90", monto_en_revision: "0" },
     ],
-    partidas: [], clientesHermes: [], pagos: [], preparacion: [], conNota: new Set(), revisiones: [], requisitos: new Map(), seguimiento: new Map(),
+    // 1 y 2 ya tienen entrega registrada; el 3 está completado sin entrega.
+    partidas: [1, 2].map((id) => ({ partida_id: id, pedido_id: id, cliente_id: 99, estado: "ABIERTA", pendiente: "0", fecha_entrega: "2026-11-01", creado_en: "2026-11-01T12:00:00Z" })),
+    clientesHermes: [], pagos: [], preparacion: [], conNota: new Set(), revisiones: [], requisitos: new Map(), seguimiento: new Map(),
     respaldo: new Map([[1, { pedido_id: 1, total: 5, cumplidos: 2, completo: false, falta_obligatorio: true, pendientes: 3, espera_pago: false }],
       [2, { pedido_id: 2, total: 5, cumplidos: 5, completo: true, falta_obligatorio: false, pendientes: 0, espera_pago: false }]]),
   } as unknown as Cobros;
@@ -61,6 +63,8 @@ describe("contadores de las pestañas", () => {
   it("Documentos solo cuenta despachados con pendientes", () => {
     expect(filasDocumentos(datos)!.map((f) => f.id)).toEqual([1]);
     expect(filasDocumentos({ ...datos, respaldo: null })).toBeNull();
+    expect(filasDocumentos({ ...datos, partidas: null })).toBeNull();
+    expect(filasDocumentos({ ...datos, partidas: [] })).toEqual([]);
   });
 });
 
