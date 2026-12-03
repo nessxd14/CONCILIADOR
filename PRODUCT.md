@@ -18,14 +18,10 @@ La cartera confirmada por cobrar y el saldo a favor se suman por separado, sin c
 El rediseño se integra localmente. No publica producción, no modifica el esquema o permisos, no añade cronjobs y no cambia Seller. La consulta de próximos vencimientos permanece pendiente de integrar. Caja, bancos, obligaciones de proveedores, ingresos, costos y gastos no se inventan para completar las vistas financieras.
 
 ## Brand Commitments
-Nombre Hermes y marca angular. El usuario eligió la segunda imagen oscura y las vistas posteriores con glassmorphism, y pidió integrar todas las vistas con prioridad en la consulta rápida de saldos y movimientos. El nuevo mundo usa carbón teal, cristal translúcido, luces difusas ámbar y menta, Manrope Variable y naranja de acción. La dirección y su procedencia manual se registran en `.impeccable/dark-glass-direction.md`; el sistema implementado se registra en `DESIGN.md`.
+Nombre visible en el menú: Conciliador («Cobros y cuentas · ROARI»). Desde el 2/12/2026 Ness retiró el cristal oscuro: la interfaz usa **Azul Claro**, claro y sobrio, con Inter y cifras tabulares. El sistema implementado se registra en `DESIGN.md`.
 
 ## Evidence on Hand
-Código de CONCILIADOR, documentación de la base compartida con Cation y conceptos oscuros elegidos por el usuario. Los conceptos contienen datos ficticios. La revisión local utiliza fixtures identificadas, con escrituras deshabilitadas en una vista previa limitada a desarrollo y protegida por variable de entorno.
-
-Al 6 de octubre de 2026, la evidencia verificada incluye seis vistas móviles —Visión general, Mi día, ficha, Anticipos, pagos y login— a 390 × 844px, con ancho de cliente 380px, excepto login 390px, sin desbordamiento horizontal. Incluye cinco vistas de escritorio a 1440 × 1000px, con ancho de cliente 1430px, y Mi día frente a la referencia a 1586 × 992px, con ancho de cliente 1576px y captura 1576 × 985px. La comparación válida de Mi día registra 0.6693, clasificado como `drift`; no acredita una coincidencia visual aprobada. Las comparaciones sobre pantallas de carga se excluyen de la evidencia final.
-
-No hay un recorrido autenticado con registros reales durante esta comprobación. Los gates de Impeccable y el checkpoint humano de plan/activos siguen pendientes. Las pruebas y la compilación no acreditan por sí solas aprobación visual final ni publicación.
+Código de CONCILIADOR, documentación de la base compartida con Cation y la maqueta aprobada de Azul Claro. La revisión visual del rediseño se hizo en local con datos inventados; falta el recorrido autenticado con registros reales.
 
 ## Product Principles
 Priorizar la consulta rápida de saldos y movimientos. Distinguir recepción registrada, verificación contable y conciliación bancaria. Distinguir dato desconocido de saldo cero. Conservar controles contables, permisos y trazabilidad. Permitir operar desde escritorio, tablet y móvil.

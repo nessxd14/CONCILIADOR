@@ -16,15 +16,15 @@ Las rutas operativas están en `app/(app)`.
 |---|---|---|
 | `/` | Redirige a Mi día | `app/page.tsx` |
 | `/login` | Acceso | `app/login/page.tsx` |
-| `/resumen` | Visión general de cartera | `components/Overview.tsx`, `lib/use-cartera.ts` |
+| `/resumen` | Indicadores y «Quién nos debe» | `app/(app)/resumen/page.tsx`, `lib/use-cobros.ts` |
 | `/mayor` | Mayor global: evolución de deuda, crédito separado y movimientos por período | `components/MayorCartera.tsx`, `lib/consultar-mayor.ts`, `lib/mayor-cartera.ts` |
-| `/dia` | Cartera, prioridades y actividad reciente de pagos/pedidos con selector de período | `components/Dashboard.tsx`, `components/CarteraSummary.tsx`, `lib/use-actividad.ts` |
+| `/pedidos` | Inicio: actividad, deudas y documentos pendientes (`/` y `/dia` redirigen aquí) | `components/claro/Pedidos.tsx`, `lib/filas-cobros.ts`, `lib/cobros.ts` |
 | `/clientes` | Listado de cuentas con búsqueda, filtros y orden persistidos en la URL | `app/(app)/clientes/page.tsx`, `lib/clientes-filtros.ts` |
 | `/clientes/nuevo` | Alta de cliente y condiciones de crédito | `app/(app)/clientes/nuevo/page.tsx` |
 | `/clientes/[id]` | Cuenta corriente, partidas, anticipos y pendientes | `components/ClientDetail.tsx` |
 | `/clientes/[id]/editar` | Condiciones de crédito | `app/(app)/clientes/[id]/editar/page.tsx` |
 | `/clientes/[id]/expediente/[partidaId]` | Hitos, documentos, origen, fechas, anulación y división de partidas | `app/(app)/clientes/[id]/expediente/[partidaId]/page.tsx` |
-| `/conciliacion` | Revisión y verificación de pagos registrados | `components/PaymentReview.tsx`, `lib/use-cartera.ts` |
+| `/pagos` | Revisión, confirmación y rechazo de pagos (`/conciliacion` redirige aquí) | `components/claro/Pagos.tsx`, `lib/use-cobros.ts` |
 | `/captura` | Captura y envío de documentos, con cola de reintentos | `app/(app)/captura/page.tsx`, `lib/captura/` |
 | `/apertura`, `/apertura/[id]` | Carga de saldos iniciales; acceso de administrador | `app/(app)/apertura/` |
 | `/tesoreria`, `/proveedores`, `/resultados` | Pantallas con fuentes pendientes de integrar | `components/FinancialCoverage.tsx` |
@@ -50,7 +50,7 @@ La deuda y el saldo a favor de clientes se resumen por separado. Los importes us
 
 Según el contrato de integración documentado, el POS registra el cobro mediante `public.registrar_cobro_hermes`, que crea la propuesta de pago junto con el movimiento de caja. Hermes consulta la propuesta y permite a administrador o gerente verificarla mediante `confirmar_pago`.
 
-La ruta `/conciliacion` implementa esa verificación. El contraste con movimientos bancarios figura expresamente como pendiente de integrar.
+La ruta `/pagos` implementa esa verificación. El contraste con movimientos bancarios figura expresamente como pendiente de integrar.
 
 `lib/pago-estado.ts` y `components/ResumenPagoPartida.tsx` distinguen pago registrado completo, adelanto parcial y reparto excedido. La presentación no completa por sí misma el hito Pago.
 
@@ -87,7 +87,7 @@ Las reglas definitivas dependen del backend y sus permisos/RLS, además de los c
 
 ## Diseño y actualización
 
-`app/layout.tsx` importa, en orden, `globals.css`, `anticipos.css`, `despacho.css` y `redesign.css`. Este orden importa al modificar estilos. `DESIGN.md` describe el diseño oscuro, la tipografía Manrope y la adaptación móvil; `PRODUCT.md` describe el alcance del producto.
+`app/layout.tsx` importa, en orden, `globals.css`, `anticipos.css`, `despacho.css`, `redesign.css`, `cobro-trazabilidad.css` y `claro.css`. Este orden importa al modificar estilos. `DESIGN.md` describe Azul Claro, la tipografía Inter y la adaptación móvil; `PRODUCT.md` describe el alcance del producto.
 
 El código actual de `lib/supabase/use-refresh.ts` consulta al recuperar foco, al volver a estar visible y cada 15 segundos mientras la página está visible. Los consumidores pueden suspenderlo durante edición u operaciones. El README describe actualización por foco y botón y no refleja ese temporizador. No se trata de una suscripción Realtime.
 

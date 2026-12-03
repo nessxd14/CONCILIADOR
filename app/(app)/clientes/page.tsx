@@ -7,286 +7,147 @@ import { createClient } from "@/lib/supabase/client";
 import { useHermesRefresh } from "@/lib/supabase/use-refresh";
 import { leerPaginas } from "@/lib/paginate";
 import { formatBs } from "@/lib/money";
-import { CATEGORIAS_CONCILIADOR, type CategoriaCliente, type VClienteCartera } from "@/lib/types";
-import {
-  filtrarClientes,
-  ordenarClientes,
-  contarPorSituacion,
-  SITUACION_FILTROS,
-  ORDEN_OPCIONES,
-  type SituacionFiltro,
-  type OrdenClientes,
-} from "@/lib/clientes-filtros";
-import { Icon } from "@/components/Icon";
+import { CATEGORIAS_CONCILIADOR, type VClienteCartera } from "@/lib/types";
+import { chipSeguimiento, creditoDisponible, nombreCategoria, type Seguimiento } from "@/lib/cobros";
+import { coincide } from "@/lib/filas-cobros";
+import { trozos } from "@/lib/use-cobros";
+import { Buscador, Cargando, Etiqueta, NoDisponible, Pill, useCompacto, Vacio } from "@/components/claro/ui";
 
-const CATEGORIAS = CATEGORIAS_CONCILIADOR;
-const SITUACIONES_VALIDAS = new Set(SITUACION_FILTROS.map((s) => s.value));
-const ORDENES_VALIDOS = new Set(ORDEN_OPCIONES.map((o) => o.value));
+const FILTROS = [
+  ["todos", "Todos"], ["deuda", "Con deuda"], ["aldia", "Al día"],
+  ["INSTITUCIONAL", "Institucional"], ["CORPORATIVO", "Corporativo"], ["MAYORISTA", "Mayoreo"],
+] as const;
+type Filtro = (typeof FILTROS)[number][0];
 
-function badgeSituacion(situacion: VClienteCartera["situacion"]) {
-  if (situacion === "DEUDOR") return "badge badge-deudor";
-  if (situacion === "ACREEDOR") return "badge badge-acreedor";
-  return "badge badge-aldia";
-}
-
-function labelSituacion(situacion: VClienteCartera["situacion"]) {
-  if (situacion === "DEUDOR") return "Con deuda";
-  if (situacion === "ACREEDOR") return "A favor";
-  return "Al día";
-}
-
-function parseSituacion(valor: string | null): SituacionFiltro {
-  return valor && SITUACIONES_VALIDAS.has(valor as SituacionFiltro) ? (valor as SituacionFiltro) : "todos";
-}
-
-function parseOrden(valor: string | null): OrdenClientes {
-  return valor && ORDENES_VALIDOS.has(valor as OrdenClientes) ? (valor as OrdenClientes) : "nombre_asc";
-}
-
-function parseCategoria(valor: string | null): CategoriaCliente | "" {
-  return valor && (CATEGORIAS as readonly string[]).includes(valor) ? (valor as CategoriaCliente) : "";
-}
+const parseFiltro = (v: string | null): Filtro => (FILTROS.some(([k]) => k === v) ? (v as Filtro) : "todos");
 
 export default function ClientesPage() {
-  return (
-    <Suspense>
-      <ClientesPageInterna />
-    </Suspense>
-  );
+  return <Suspense><Clientes /></Suspense>;
 }
 
-function ClientesPageInterna() {
+function Clientes() {
   const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
   const params = useSearchParams();
+  const compacto = useCompacto();
 
   const [clientes, setClientes] = useState<VClienteCartera[]>([]);
+  const [seguimiento, setSeguimiento] = useState<Map<number, Seguimiento> | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  const categoria = parseCategoria(params.get("categoria"));
-  const situacion = parseSituacion(params.get("situacion"));
-  const orden = parseOrden(params.get("orden"));
+  const filtro = parseFiltro(params.get("filtro"));
 
   // Texto en estado local: escribir nunca espera al router.replace. Se
-  // sincroniza a la URL con debounce (abajo) y desde la URL cuando cambia
-  // por fuera (recarga, atrás/adelante del navegador).
-  const [textoBusqueda, setTextoBusqueda] = useState(() => params.get("q") ?? "");
+  // sincroniza a la URL con debounce y desde la URL cuando cambia por fuera.
+  const [texto, setTexto] = useState(() => params.get("q") ?? "");
   const paramsRef = useRef(params);
   paramsRef.current = params;
-  // Último valor de "q" que nosotros mismos escribimos en la URL. El
-  // router.replace del debounce puede tardar en confirmarse; si para
-  // entonces el usuario ya tecleó algo más nuevo, esa confirmación no debe
-  // pisarlo. Solo tratamos un cambio de "q" como externo (recarga, atrás/
-  // adelante) cuando no coincide con lo que nosotros mismos enviamos.
+  // Último "q" que nosotros escribimos: su confirmación tardía no pisa texto nuevo.
   const ultimoQueryEnviado = useRef(params.get("q") ?? "");
 
   useEffect(() => {
     const actual = params.get("q") ?? "";
     if (actual === ultimoQueryEnviado.current) return;
     ultimoQueryEnviado.current = actual;
-    setTextoBusqueda(actual);
+    setTexto(actual);
   }, [params]);
 
   useEffect(() => {
     const espera = setTimeout(() => {
       const actual = paramsRef.current.get("q") ?? "";
-      if (actual === textoBusqueda) return;
-      ultimoQueryEnviado.current = textoBusqueda;
+      if (actual === texto) return;
+      ultimoQueryEnviado.current = texto;
       const next = new URLSearchParams(paramsRef.current.toString());
-      if (textoBusqueda) next.set("q", textoBusqueda);
+      if (texto) next.set("q", texto);
       else next.delete("q");
       router.replace(`/clientes?${next.toString()}`);
     }, 250);
     return () => clearTimeout(espera);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [textoBusqueda]);
+  }, [texto]);
 
-  function actualizarQuery(cambios: Record<string, string>) {
+  function filtrar(valor: Filtro) {
     const next = new URLSearchParams(params.toString());
-    for (const [clave, valor] of Object.entries(cambios)) {
-      if (valor) next.set(clave, valor);
-      else next.delete(clave);
-    }
+    if (valor === "todos") next.delete("filtro");
+    else next.set("filtro", valor);
     router.replace(`/clientes?${next.toString()}`);
   }
 
-  useHermesRefresh(() => cargar(true), !cargando);
   async function cargar(enSegundoPlano = false) {
     if (!enSegundoPlano) setCargando(true);
     setError(null);
-
     const res = await leerPaginas<VClienteCartera>((from, to) =>
-      supabase
-        .from("v_cliente_cartera")
-        .select("*")
-        .in("categoria", [...CATEGORIAS])
-        .order("cliente")
-        .order("cliente_id")
-        .range(from, to)
-    );
-
-    if (res.error) {
-      setError(res.error.message);
-      setCargando(false);
-      return;
-    }
-
-    setClientes(res.data ?? []);
+      supabase.from("v_cliente_cartera").select("*").in("categoria", [...CATEGORIAS_CONCILIADOR]).order("cliente").order("cliente_id").range(from, to));
+    if (res.error) { setError(res.error.message); setCargando(false); return; }
+    const lista = res.data ?? [];
+    setClientes(lista);
     setCargando(false);
+    try {
+      const deudores = lista.filter((c) => Number(c.saldo_confirmado) > 0).map((c) => c.cliente_id);
+      const partes = await Promise.all(trozos(deudores, 1000).map(async (ids) => {
+        const r = await supabase.rpc("cobro_seguimiento_actual", { p_cliente_ids: ids });
+        if (r.error) throw r.error;
+        return (r.data ?? []) as Seguimiento[];
+      }));
+      setSeguimiento(new Map(partes.flat().map((s) => [s.cliente_id, s])));
+    } catch { setSeguimiento(null); }
   }
 
+  useHermesRefresh(() => cargar(true), !cargando);
   useEffect(() => {
-    cargar();
+    void cargar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supabase]);
 
-  const porCategoria = useMemo(
-    () => (categoria ? clientes.filter((c) => c.categoria === categoria) : clientes),
-    [clientes, categoria]
-  );
-  const conteos = useMemo(() => contarPorSituacion(porCategoria), [porCategoria]);
-  const filtrados = useMemo(
-    () => ordenarClientes(filtrarClientes(porCategoria, situacion, textoBusqueda), orden),
-    [porCategoria, situacion, textoBusqueda, orden]
-  );
-  const totalBase = (situacion === "inactivos" ? conteos.inactivos : conteos.todos) || 0;
+  const lista = clientes.filter((c) => {
+    const deuda = Number(c.saldo_confirmado);
+    // Un cliente inactivo solo aparece mientras tenga saldo.
+    if (c.activo === false && deuda === 0) return false;
+    if (!coincide(texto, c.cliente, c.nit ?? "")) return false;
+    if (filtro === "deuda") return deuda > 0;
+    if (filtro === "aldia") return deuda <= 0;
+    return filtro === "todos" || c.categoria === filtro;
+  });
 
-  return (
-    <div>
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Clientes</h1>
-          <div className="page-sub">Clientes y pedidos de Seller se sincronizan automáticamente. La lista se actualiza cada 15 segundos.</div>
-        </div>
-        <div className="header-actions">
-          <button type="button" className="btn btn-secondary" disabled={cargando} onClick={() => void cargar()}>
-            {cargando ? "Actualizando…" : "Actualizar"}
-          </button>
-          <Link href="/clientes/nuevo" className="btn btn-primary">
-            Nuevo cliente
-          </Link>
-        </div>
-      </div>
+  const porVerificar = (c: VClienteCartera) => (Number(c.monto_en_revision) > 0 ? formatBs(c.monto_en_revision) : "—");
+  const disponible = (c: VClienteCartera) => {
+    const credito = creditoDisponible(c.limite_credito, c.saldo_confirmado);
+    return credito ? formatBs(credito.disponible) : "Sin límite";
+  };
+  const estado = (c: VClienteCartera) => {
+    if (Number(c.saldo_confirmado) <= 0) return null;
+    if (!seguimiento) return <span className="xs mu">No disponible</span>;
+    const s = chipSeguimiento(seguimiento.get(c.cliente_id));
+    return s.gestionado ? <span className="gestionado">✓ Gestionado</span> : s.chip ? <Etiqueta tono={s.chip.tono}>{s.chip.texto}</Etiqueta> : null;
+  };
 
-      <div className="filter-bar">
-        <label className="search-field">
-          <Icon name="search" size={18} />
-          <input
-            aria-label="Buscar cliente"
-            placeholder="Buscar un cliente…"
-            value={textoBusqueda}
-            onChange={(e) => setTextoBusqueda(e.target.value)}
-          />
-        </label>
-        <select
-          className="select"
-          aria-label="Categoría del cliente"
-          value={categoria}
-          onChange={(e) => actualizarQuery({ categoria: e.target.value })}
-        >
-          <option value="">Todas las categorías</option>
-          {CATEGORIAS.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <select
-          className="select"
-          aria-label="Filtrar clientes"
-          value={situacion}
-          onChange={(e) => actualizarQuery({ situacion: e.target.value })}
-        >
-          {SITUACION_FILTROS.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label} ({conteos[s.value]})
-            </option>
-          ))}
-        </select>
-        <select
-          className="select"
-          aria-label="Ordenar clientes"
-          value={orden}
-          onChange={(e) => actualizarQuery({ orden: e.target.value })}
-        >
-          {ORDEN_OPCIONES.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </div>
+  return <div className="pantalla">
+    <header className="row entre">
+      <div className="col solo-escritorio"><h1 className="h1">Clientes</h1><span className="mu">Cuánto debe cada uno, cuánto está por verificar y su crédito</span></div>
+      <Link href="/clientes/nuevo" className="b2 enlace-boton">Nuevo cliente</Link>
+    </header>
+    <Buscador valor={texto} onChange={setTexto} etiqueta="Buscar cliente" />
+    <div className="row">{FILTROS.map(([k, l]) => <button type="button" key={k} aria-pressed={filtro === k} className={`chip ${filtro === k ? "on" : ""}`} onClick={() => filtrar(k)}>{l}</button>)}</div>
 
-      {error && (
-        <div className="empty-state" role="alert">
-          <Icon name="alert" />
-          <h3>No pudimos cargar la cartera</h3>
-          <p>{error}</p>
-          <button className="btn btn-secondary" onClick={() => void cargar()}>
-            Reintentar
-          </button>
-        </div>
-      )}
-      {!error && cargando && <div className="loading-state" role="status">Consultando clientes…</div>}
-
-      {!error && !cargando && (
-        <div className="table">
-          <div className="table-head" style={{ gridTemplateColumns: "2fr 1fr 1fr 1fr 1fr 1fr 1fr auto" }}>
-            <div>Cliente</div>
-            <div>Categoría</div>
-            <div>Saldo confirmado</div>
-            <div>Pendiente en partidas</div>
-            <div>Vencido</div>
-            <div>Próx. vencimiento</div>
-            <div>Situación</div>
-            <div></div>
-          </div>
-          {filtrados.map((c) => {
-            const vencido = Number(c.monto_vencido) > 0;
-            return (
-              <div key={c.cliente_id} className="table-row" style={{ gridTemplateColumns: "2fr 1fr 1fr 1fr 1fr 1fr 1fr auto" }}>
-                <b style={{ fontSize: 13 }}>{c.cliente}</b>
-                <span style={{ fontSize: 12, color: "var(--muted)" }}>{c.categoria}</span>
-                <span className={Number(c.saldo_confirmado) < 0 ? "money-acreedor" : "money"}>
-                  {formatBs(c.saldo_confirmado)}
-                </span>
-                <span className="money">{formatBs(c.pendiente_partidas)}</span>
-                <span className={vencido ? "money-overdue" : undefined}>
-                  {vencido ? formatBs(c.monto_vencido) : "—"}
-                </span>
-                <span style={{ fontSize: 12, color: "var(--muted)" }}>
-                  {c.proximo_vencimiento
-                    ? (() => {
-                        const [anio, mes, dia] = c.proximo_vencimiento.split("-");
-                        return `${dia}/${mes}/${anio}`;
-                      })()
-                    : c.partidas_sin_fecha > 0
-                      ? "Plazo sin iniciar"
-                      : "—"}
-                </span>
-                <span className={badgeSituacion(c.situacion)}>{labelSituacion(c.situacion)}</span>
-                <Link href={`/clientes/${c.cliente_id}`} className="btn btn-secondary">
-                  Ver ficha
-                </Link>
-              </div>
-            );
-          })}
-          {filtrados.length === 0 && (
-            <div className="table-row" style={{ gridTemplateColumns: "1fr" }}>
-              <span style={{ color: "var(--muted)" }}>No hay clientes que coincidan.</span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {!error && !cargando && (
-        <div className="panel-footer">
-          <span>
-            {filtrados.length} de {totalBase} clientes
-          </span>
-        </div>
-      )}
-    </div>
-  );
+    {error ? <NoDisponible que="Clientes" onRetry={() => void cargar()} />
+      : cargando ? <Cargando texto="Consultando clientes…" />
+      : lista.length === 0 ? <Vacio>Ningún cliente coincide.</Vacio>
+      : compacto ? lista.map((c) => <Link key={c.cliente_id} href={`/clientes/${c.cliente_id}`} className="card tarjeta enlace-tarjeta">
+          <span className="row entre nowrap"><strong>{c.cliente}</strong><strong className="num">{formatBs(c.saldo_confirmado)}</strong></span>
+          <span className="xs mu">{nombreCategoria(c.categoria)} · por verificar {porVerificar(c)}</span>
+          {estado(c)}
+        </Link>)
+      : <div className="tw"><table className="t">
+          <thead><tr><th>Cliente</th><th>Categoría</th><th>Nos debe</th><th>Por verificar</th><th>Crédito disponible</th><th>Seguimiento</th><th><span className="sr-only">Abrir</span></th></tr></thead>
+          <tbody>{lista.map((c) => <tr key={c.cliente_id}>
+            <td><strong>{c.cliente}</strong></td>
+            <td><Pill tono="az">{nombreCategoria(c.categoria)}</Pill></td>
+            <td><strong className="num">{formatBs(c.saldo_confirmado)}</strong></td>
+            <td className={`num ${Number(c.monto_en_revision) > 0 ? "ambar" : "mu"}`}>{porVerificar(c)}</td>
+            <td className="num">{disponible(c)}</td>
+            <td>{estado(c)}</td>
+            <td><Link href={`/clientes/${c.cliente_id}`} className="b2 enlace-boton">Abrir ficha</Link></td>
+          </tr>)}</tbody>
+        </table></div>}
+  </div>;
 }

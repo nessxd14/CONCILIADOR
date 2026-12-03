@@ -1,19 +1,19 @@
 :root {
-  --orange: #f26b2b;
-  --orange-dark: #dc5519;
-  --charcoal: #1d1d1b;
-  --muted: #77746d;
-  --line: #e9e5dc;
-  --surface-0: #f5f3ee;
-  --surface-1: #efede7;
-  --surface-2: #f0ece3;
-  --white: #ffffff;
-  --acreedor: #2f7d4a;
-  --acreedor-bg: #e5f3e9;
-  --provisional: #a8791a;
-  --provisional-bg: #faf1e0;
-  --alerta: #c0392b;
-  --alerta-bg: #fbeae7;
+  --orange: #1259B8;
+  --orange-dark: #0B4A9E;
+  --charcoal: #0F2A4A;
+  --muted: #4A6385;
+  --line: #DCE5F0;
+  --surface-0: #F4F7FB;
+  --surface-1: #EEF1F5;
+  --surface-2: #F7FAFD;
+  --white: #FFFFFF;
+  --acreedor: #146C3A;
+  --acreedor-bg: #E3F4EA;
+  --provisional: #8A4B00;
+  --provisional-bg: #FFF1D6;
+  --alerta: #A8261B;
+  --alerta-bg: #FDECEA;
 
   --fs-eyebrow: 11px;
   --fs-label: 12px;
@@ -26,14 +26,13 @@
   box-sizing: border-box;
 }
 
-html,
-body {
+html, body {
   padding: 0;
   margin: 0;
 }
 
 body {
-  font-family: "DM Sans", Inter, system-ui, sans-serif;
+  font-family: "Inter Variable", system-ui, sans-serif;
   color: var(--charcoal);
   background: var(--surface-0);
   font-size: var(--fs-body);
@@ -43,30 +42,10 @@ a {
   color: var(--orange-dark);
 }
 
-button,
-input,
-select,
-textarea {
+button, input, select, textarea {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
-}
-
-/* ---------- shell / navegación ---------- */
-
-.shell {
-  display: grid;
-  grid-template-columns: 200px 1fr;
-  min-height: 100vh;
-  min-width: 1180px;
-}
-
-.sidebar {
-  background: var(--charcoal);
-  padding: 22px 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
 }
 
 .sidebar-brand {
@@ -103,36 +82,6 @@ textarea {
   margin-top: 1px;
 }
 
-.nav-item {
-  border: 0;
-  background: transparent;
-  color: #a9a7a0;
-  border-radius: 9px;
-  padding: 0 12px;
-  height: 38px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  text-align: left;
-  text-decoration: none;
-}
-
-.nav-item.active {
-  background: var(--orange);
-  color: #fff;
-}
-
-.sidebar-footer {
-  margin-top: auto;
-  border-top: 1px solid #343431;
-  padding: 16px 6px 0;
-  color: #7d7b75;
-  font-size: 10.5px;
-}
-
 .content {
   padding: 26px 30px 40px;
 }
@@ -149,8 +98,6 @@ textarea {
   font-size: 12.5px;
   margin-bottom: 18px;
 }
-
-/* ---------- tarjetas / superficies ---------- */
 
 .card {
   background: var(--white);
@@ -177,8 +124,6 @@ textarea {
   border-radius: 10px;
   padding: 14px 16px;
 }
-
-/* ---------- tabla ---------- */
 
 .table {
   border: 1px solid var(--line);
@@ -211,8 +156,6 @@ textarea {
   border-top: 0;
 }
 
-/* ---------- formularios ---------- */
-
 .field {
   display: flex;
   flex-direction: column;
@@ -237,9 +180,7 @@ textarea {
   font-weight: 600;
 }
 
-.input,
-.select,
-.textarea {
+.input, .select, .textarea {
   height: 40px;
   border-radius: 8px;
   border: 1px solid var(--line);
@@ -254,13 +195,10 @@ textarea {
   resize: vertical;
 }
 
-.input:disabled,
-.select:disabled {
+.input:disabled, .select:disabled {
   background: var(--surface-1);
   color: var(--muted);
 }
-
-/* ---------- botones ---------- */
 
 .btn {
   border: 0;
@@ -304,8 +242,6 @@ textarea {
   padding: 0;
   cursor: pointer;
 }
-
-/* ---------- montos / estado ---------- */
 
 .money {
   font-weight: 700;
@@ -366,8 +302,6 @@ textarea {
   background: var(--provisional-bg);
   color: var(--provisional);
 }
-
-/* ---------- expediente ---------- */
 
 .timeline {
   display: flex;
@@ -485,8 +419,6 @@ textarea {
   border-radius: 12px;
 }
 
-/* ---------- modal ---------- */
-
 .modal-overlay {
   position: fixed;
   inset: 0;
@@ -519,39 +451,70 @@ textarea {
 
 .expediente-navegacion { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 
-/* Seguimiento comercial desde los registros de Seller y almacén. */
 .expediente-origen { margin: 18px 0 24px; padding: 22px; }
+
 .expediente-origen-header, .origen-card-title, .origen-documento-header { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+
 .origen-eyebrow { margin: 0 0 6px; color: var(--muted); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .07em; }
+
 .expediente-origen h2, .documento-origen h2 { margin: 0 0 4px; font-size: 19px; letter-spacing: -.02em; }
+
 .origen-documentos { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); margin-top: 20px; gap: 16px; }
+
 .origen-documentos article { padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
+
 .origen-card-title h3 { margin: 0 0 8px; font-size: 13px; }
+
 .origen-card-title .badge { margin-bottom: 8px; }
+
 .origen-documentos article > b { font-size: 15px; }
+
 .expediente-origen p { font-size: 13px; line-height: 1.6; }
+
 .origen-documentos article > p { color: var(--muted); }
+
 .origen-salida, .origen-recepcion { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+
 .origen-salida p, .origen-recepcion p { margin: 4px 0; }
+
 .origen-pagos { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; padding-top: 18px; margin-top: 18px; border-top: 1px solid var(--line); }
+
 .origen-pagos span { display: block; font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+
 .origen-pagos b { font-variant-numeric: tabular-nums; font-size: 17px; }
+
 .origen-aviso { background: var(--provisional-bg); color: var(--provisional); padding: 10px 12px; border-radius: 8px; margin: 18px 0 0; }
+
 .origen-hito { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 7px 0; }
+
 .origen-hito strong { color: var(--charcoal); font-weight: 600; }
+
 .documento-origen { width: min(960px,calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: auto; padding: 24px; }
+
 .origen-tabla-scroll { overflow-x: auto; margin-top: 20px; }
+
 .origen-tabla { width: 100%; border-collapse: collapse; font-size: 12px; }
+
 .origen-tabla th, .origen-tabla td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+
 .origen-tabla th { color: var(--muted); font-weight: 600; }
+
 .origen-tabla td:first-child { width: 44%; }
+
 .origen-tabla td:not(:first-child) { font-variant-numeric: tabular-nums; }
+
 .origen-tabla small { display: block; font-size: 10px; color: var(--muted); margin-top: 3px; }
+
 .origen-total { text-align: right; font-size: 13px; margin-top: 20px; }
+
 .origen-total b { margin-left: 12px; font-size: 18px; }
+
 .origen-documento-actions { display: flex; justify-content: flex-end; margin-top: 16px; }
+
 .origen-historial { margin: 12px 0; font-size: 12px; }
+
 .origen-historial summary { cursor: pointer; color: var(--muted); padding: 8px 0; }
+
 @media(max-width:720px) {
   .expediente-origen { padding: 16px; }
   .expediente-origen-header { align-items: flex-start; flex-direction: column; }
@@ -559,6 +522,7 @@ textarea {
   .documento-origen { padding: 16px; }
   .origen-tabla { min-width: 600px; }
 }
+
 @media print {
   body:has(.documento-origen) > *:not(.modal-overlay:has(.documento-origen)) { display: none !important; }
   .modal-overlay:has(.documento-origen) { visibility: visible; background: white; display: block; position: static; padding: 0; }
@@ -570,18 +534,26 @@ textarea {
   .origen-tabla tr { break-inside: avoid; }
 }
 
-
-/* El registro del cobro y su verificación son estados distintos. */
 .pago-seguimiento { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+
 .pago-seguimiento .origen-card-title { align-items: flex-start; }
+
 .pago-seguimiento .origen-card-title h3 { margin: 0; font-size: 15px; }
+
 .pago-seguimiento .origen-card-title .badge { margin-bottom: 0; flex-shrink: 0; }
+
 .pago-mensaje { margin: 8px 0 0; line-height: 1.6; }
+
 .pago-seguimiento .origen-pagos { margin-top: 14px; padding-top: 0; border-top: 0; }
+
 .pago-contable { margin: 12px 0 0; }
+
 .pago-aviso { display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px; margin: 0 0 16px; border-radius: 10px; background: var(--provisional-bg); color: var(--provisional); }
+
 .pago-aviso svg { flex-shrink: 0; margin-top: 2px; }
+
 .pago-aviso strong { font-size: 14px; }
+
 .pago-aviso p { margin: 4px 0 0; font-size: 12px; line-height: 1.6; }
 
 .timeline-dot.registrado { background: var(--provisional); border-color: var(--provisional); }
