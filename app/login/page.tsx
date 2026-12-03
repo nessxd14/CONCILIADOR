@@ -45,7 +45,7 @@ export default function LoginPage() {
       return;
     }
 
-    router.push("/dia");
+    router.push("/pedidos");
     router.refresh();
     } catch { setError("No se pudo conectar. Reintenta."); } finally { setCargando(false); }
   }

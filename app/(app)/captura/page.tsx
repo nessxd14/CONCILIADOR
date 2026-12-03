@@ -205,7 +205,7 @@ export default function CapturaPage() {
   return (
     <div className="captura-shell">
       <div className="mobile-topbar">
-        <Link href="/dia" className="btn-link">
+        <Link href="/pedidos" className="btn-link">
           ← Salir
         </Link>
       </div>

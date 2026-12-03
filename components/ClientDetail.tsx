@@ -1,43 +1,33 @@
 "use client";
 
-import { obtenerSesionHermes } from "@/lib/supabase/session";
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import Decimal from "decimal.js";
 import { createClient } from "@/lib/supabase/client";
+import { obtenerSesionHermes } from "@/lib/supabase/session";
 import { useHermesRefresh } from "@/lib/supabase/use-refresh";
 import { formatBs } from "@/lib/money";
-import { resumirPago } from "@/lib/pago-estado";
 import { puedeGestionarEvidencia, type Rol } from "@/lib/roles";
 import { subirEvidencia, abrirArchivo, validarArchivo } from "@/lib/uploads";
 import { Tabs } from "@/components/Tabs";
 import { BajasPartidas } from "@/components/BajasPartidas";
-import { Icon } from "@/components/Icon";
 import type { ClientFixture } from "@/app/vista-previa/preview-data";
-import { formatDiaMes } from "@/lib/fechas";
+import { formatDiaMes, formatFechaHora } from "@/lib/fechas";
+import {
+  categoriaDe, creditoDisponible, cuandoFue, dec, mensajeError, nombreCategoria, nombreMedio, plural, queFalta,
+  REGLA_RESPALDO, textoRespaldo, ultimoContacto,
+} from "@/lib/cobros";
+import { filaPedido, indices, numeroPedido, type FilaPedido } from "@/lib/filas-cobros";
+import { intentar, leerExtra, SIN_EXTRA, type ExtraFicha } from "@/lib/ficha-cliente";
+import type { Cobros, Partida } from "@/lib/use-cobros";
+import { ControlesSeguimiento } from "@/components/claro/Seguimiento";
+import { HojaDocumentos, HojaPedido } from "@/components/claro/HojaPedido";
+import { VentanaCredito, VentanaNotaCredito } from "@/components/claro/VentanasCliente";
+import { Barra, Cargando, NoDisponible, Pill, useCompacto, Vacio } from "@/components/claro/ui";
 import type {
-  Cliente,
-  ClienteCredito,
-  VAnticipoCliente,
-  VMayorAuxiliar,
-  VPartidaEstado,
-  VPartidasFrenadas,
-  VSaldoCliente,
+  Cliente, ClienteCredito, VAnticipoCliente, VMayorAuxiliar, VPartidaEstado, VPartidasFrenadas, VSaldoCliente,
 } from "@/lib/types";
-
-const MOTIVO_INFO: Record<string, { label: string; className: string }> = {
-  VENCIDA: { label: "Vencido", className: "badge-vencida" },
-  ENTREGADO_SIN_FACTURAR: { label: "Sin facturar", className: "badge-ambar" },
-  FRENADA: { label: "Frenado", className: "badge-ambar" },
-};
-
-const ACCION_INFO: Record<VPartidasFrenadas["accion"], { texto: string; boton: string }> = {
-  COBRAR: { texto: "Vencido, cobrar", boton: "Ver expediente" },
-  FACTURAR: { texto: "Falta facturar", boton: "Registrar factura" },
-  FALTA_DOCUMENTO: { texto: "Falta:", boton: "Ver expediente" },
-  LISTO_PARA_COMPLETAR: { texto: "Listo para avanzar", boton: "Completar hito" },
-};
 
 // v_mayor_auxiliar.saldo_corrido es una window function sobre el cliente
 // completo (verificado: PARTITION BY cliente_id, sin LIMIT dentro de la
@@ -45,15 +35,23 @@ const ACCION_INFO: Record<VPartidasFrenadas["accion"], { texto: string; boton: s
 // acumulado sobre todas las filas del cliente antes de recortar la página.
 const PAGINA_MOVIMIENTOS = 200;
 
+const NOMBRE_MOVIMIENTO: Record<string, string> = { SALDO_APERTURA: "Saldo de apertura", CARGO: "Cargo", PAGO: "Pago", ANTICIPO: "Anticipo", NOTA_CREDITO: "Nota de crédito", AJUSTE: "Ajuste" };
+
+type Panel = "PARTIDAS" | "PAGOS" | "CUENTA" | "DOCUMENTOS" | "DATOS";
+type Ventana = { tipo: "nota" | "credito" } | { tipo: "pedido" | "docs"; id: number };
+
+const normal = (v: string) => v.toLocaleLowerCase("es").normalize("NFD").replace(/[̀-ͯ]/g, "");
+
 export function ClientDetail({ fixture }: { fixture?: ClientFixture }) {
   const params = useParams();
   const clienteId = fixture?.cliente.id ?? Number(params.id);
   const supabase = useMemo(() => createClient(), []);
+  const compacto = useCompacto();
 
+  const [panel, setPanel] = useState<Panel>("PARTIDAS");
+  const [verBajas, setVerBajas] = useState(false);
   const [busquedaMovimiento, setBusquedaMovimiento] = useState("");
-  const [panel, setPanel] = useState<"CUENTA" | "PARTIDAS" | "ANTICIPOS" | "PENDIENTES">("CUENTA");
   const [erroresSecciones, setErroresSecciones] = useState<string[]>([]);
-  const modalRef = useRef<HTMLDialogElement>(null);
   const [cliente, setCliente] = useState<Cliente | null>(null);
   const [credito, setCredito] = useState<ClienteCredito | null>(null);
   const [saldo, setSaldo] = useState<VSaldoCliente | null>(null);
@@ -63,231 +61,107 @@ export function ClientDetail({ fixture }: { fixture?: ClientFixture }) {
   const [cargandoMasMovimientos, setCargandoMasMovimientos] = useState(false);
   const [errorMovimientos, setErrorMovimientos] = useState<string | null>(null);
   const [tieneApertura, setTieneApertura] = useState(false);
-  const [partidasEstado, setPartidasEstado] = useState<VPartidaEstado[]>([]);
+  const [partidasEstado, setPartidasEstado] = useState<VPartidaEstado[] | null>(null);
   const [anticipos, setAnticipos] = useState<VAnticipoCliente[]>([]);
-  const [tabPartidas, setTabPartidas] = useState<"ABIERTA" | "PAGADA" | "ANTICIPO" | "BAJAS">("ABIERTA");
-  const [partidasFrenadas, setPartidasFrenadas] = useState<VPartidasFrenadas[]>([]);
-  const [hitoPorPartida, setHitoPorPartida] = useState<Record<number, number>>({});
-  const [despachoPorPartida, setDespachoPorPartida] = useState<
-    Record<number, { despachado_en: string; despachado_sincronizando: boolean }>
-  >({});
-  const [cadenaPorPartida, setCadenaPorPartida] = useState<
-    Record<number, { partida_raiz_id: number; entrega_numero: number }>
-  >({});
-  const [entregasPorRaiz, setEntregasPorRaiz] = useState<Record<number, number>>({});
+  const [frenadas, setFrenadas] = useState<VPartidasFrenadas[]>([]);
+  const [despachoPorPartida, setDespachoPorPartida] = useState<Record<number, string>>({});
+  const [extra, setExtra] = useState<ExtraFicha>(SIN_EXTRA);
   const [rol, setRol] = useState<Rol | null>(null);
   const [usuario, setUsuario] = useState("desconocido");
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
+  const [ventana, setVentana] = useState<Ventana | null>(null);
   const [subiendoComprobante, setSubiendoComprobante] = useState<Record<number, boolean>>({});
   const [errorComprobante, setErrorComprobante] = useState<Record<number, string | null>>({});
 
-  const esAdmin = rol === "admin";
-  const puedeSubir = puedeGestionarEvidencia(rol);
-
-  const [modalNCAbierto, setModalNCAbierto] = useState(false);
-  const [montoNC, setMontoNC] = useState("");
-  const [motivoNC, setMotivoNC] = useState("");
-  const [guardandoNC, setGuardandoNC] = useState(false);
-  const [errorNC, setErrorNC] = useState<string | null>(null);
-
-  useHermesRefresh(() => cargar(true), !fixture && !cargando && !modalNCAbierto
+  useHermesRefresh(() => cargar(true), !fixture && !cargando && !ventana
     && !cargandoMasMovimientos && offsetMovimientos <= PAGINA_MOVIMIENTOS
-    && !Object.values(subiendoComprobante).some(Boolean));
+    && !Object.values(subiendoComprobante).some(Boolean), 60_000);
 
   async function cargar(enSegundoPlano = false) {
-      if (!enSegundoPlano) setCargando(true);
-      setError(null);
-      setErrorMovimientos(null);
-      setErroresSecciones([]);
+    if (!enSegundoPlano) setCargando(true);
+    setError(null);
+    setErrorMovimientos(null);
+    setErroresSecciones([]);
 
-      const [
-        { data: userData, error: errorSesion },
-        clienteRes,
-        creditoRes,
-        saldoRes,
-        aperturaRes,
-        movRes,
-        partidasEstadoRes,
-        frenadasRes,
-        anticiposRes,
-        cadenaRes,
-      ] = await Promise.all([
-        obtenerSesionHermes(supabase),
-        supabase.from("cliente").select("*").eq("id", clienteId).single(),
-        supabase.from("cliente_credito").select("*").eq("cliente_id", clienteId).maybeSingle(),
-        supabase.from("v_saldo_cliente").select("*").eq("cliente_id", clienteId).maybeSingle(),
-        // Chequeo aparte, no derivado de los movimientos paginados: la apertura
-        // suele ser el movimiento más viejo y podría quedar fuera de "los
-        // últimos 200" que se muestran por defecto.
-        supabase
-          .from("movimiento_cuenta")
-          .select("id", { count: "exact", head: true })
-          .eq("cliente_id", clienteId)
-          .eq("tipo", "SALDO_APERTURA"),
-        supabase
-          .from("v_mayor_auxiliar")
-          .select("*")
-          .eq("cliente_id", clienteId)
-          .order("fecha_efectiva", { ascending: false })
-          .order("id", { ascending: false })
-          .range(0, PAGINA_MOVIMIENTOS - 1),
-        // Ordenadas por antigüedad (más vieja primero): es también el orden
-        // en que calcular_imputacion_fifo va a imputar los pagos.
-        supabase
-          .from("v_partida_estado")
-          .select("*")
-          .eq("cliente_id", clienteId)
-          .in("estado", ["ABIERTA", "PAGADA"])
-          .order("creado_en", { ascending: true }),
-        supabase
-          .from("v_partidas_frenadas")
-          .select("*")
-          .eq("cliente_id", clienteId)
-          .order("dias", { ascending: false }),
-        supabase
-          .from("v_anticipo_cliente")
-          .select("*")
-          .eq("cliente_id", clienteId)
-          .order("fecha_recepcion", { ascending: true }),
-        // Cadena de entregas (raíz + hijas): se trae de partida_abierta
-        // directo, sin filtrar por estado, porque el conteo de "N entregas"
-        // en la raíz tiene que reflejar el pedido completo, aunque alguna
-        // hija ya esté PAGADA y otra siga ABIERTA.
-        supabase.from("partida_abierta").select("id, partida_raiz_id, entrega_numero").eq("cliente_id", clienteId),
-      ]);
+    const [
+      { data: userData, error: errorSesion },
+      clienteRes, creditoRes, saldoRes, aperturaRes, movRes, partidasRes, frenadasRes, anticiposRes,
+    ] = await Promise.all([
+      obtenerSesionHermes(supabase),
+      supabase.from("cliente").select("*").eq("id", clienteId).single(),
+      supabase.from("cliente_credito").select("*").eq("cliente_id", clienteId).maybeSingle(),
+      supabase.from("v_saldo_cliente").select("*").eq("cliente_id", clienteId).maybeSingle(),
+      // Chequeo aparte, no derivado de los movimientos paginados: la apertura
+      // suele ser el movimiento más viejo y podría quedar fuera de la página.
+      supabase.from("movimiento_cuenta").select("id", { count: "exact", head: true }).eq("cliente_id", clienteId).eq("tipo", "SALDO_APERTURA"),
+      supabase.from("v_mayor_auxiliar").select("*").eq("cliente_id", clienteId)
+        .order("fecha_efectiva", { ascending: false }).order("id", { ascending: false }).range(0, PAGINA_MOVIMIENTOS - 1),
+      supabase.from("v_partida_estado").select("*").eq("cliente_id", clienteId).in("estado", ["ABIERTA", "PAGADA"]).order("creado_en", { ascending: true }),
+      supabase.from("v_partidas_frenadas").select("*").eq("cliente_id", clienteId).order("dias", { ascending: false }),
+      supabase.from("v_anticipo_cliente").select("*").eq("cliente_id", clienteId).order("fecha_recepcion", { ascending: true }),
+    ]);
 
-      if (errorSesion) { setError("No se pudo validar el acceso a Hermes. Reintenta la consulta."); setCargando(false); return; }
+    if (errorSesion) { setError("No se pudo validar el acceso a Hermes. Reintenta la consulta."); setCargando(false); return; }
+    if (clienteRes.error) { setError(mensajeError(clienteRes.error)); setCargando(false); return; }
 
-      if (clienteRes.error) {
-        setError(clienteRes.error.message);
-        setCargando(false);
-        return;
-      }
+    setErroresSecciones([
+      ["Saldo", saldoRes.error], ["Crédito", creditoRes.error], ["Apertura", aperturaRes.error],
+      ["Partidas", partidasRes.error], ["Pendientes", frenadasRes.error], ["Anticipos", anticiposRes.error],
+    ].filter(([, e]) => e).map(([seccion]) => `${seccion}: no se pudo consultar.`));
+    setRol(userData.rol);
+    setUsuario(userData.user?.email ?? "desconocido");
+    setCliente(clienteRes.data as Cliente);
+    setCredito((creditoRes.data ?? null) as ClienteCredito | null);
+    setSaldo((saldoRes.data ?? null) as VSaldoCliente | null);
+    setTieneApertura((aperturaRes.count ?? 0) > 0);
 
-      const errores = [
-        ["Saldo", saldoRes.error], ["Crédito", creditoRes.error], ["Apertura", aperturaRes.error],
-        ["Partidas", partidasEstadoRes.error], ["Pendientes", frenadasRes.error], ["Anticipos", anticiposRes.error],
-        ["Entregas", cadenaRes.error],
-      ].filter(([, error]) => error).map(([section]) => `${section}: no se pudo consultar.`);
-      setErroresSecciones(errores);
-      setRol(userData.rol);
-      setUsuario(userData.user?.email ?? "desconocido");
-      setCliente(clienteRes.data as Cliente);
-      setCredito((creditoRes.data ?? null) as ClienteCredito | null);
-      setSaldo((saldoRes.data ?? null) as VSaldoCliente | null);
-      setTieneApertura((aperturaRes.count ?? 0) > 0);
+    if (movRes.error) {
+      setErrorMovimientos(movRes.error.message);
+      setMovimientos([]); setHayMasMovimientos(false); setOffsetMovimientos(0);
+    } else {
+      const pagina = (movRes.data ?? []) as VMayorAuxiliar[];
+      setMovimientos([...pagina].reverse());
+      setOffsetMovimientos(pagina.length);
+      setHayMasMovimientos(pagina.length === PAGINA_MOVIMIENTOS);
+    }
 
-      if (movRes.error) {
-        setErrorMovimientos(movRes.error.message);
-        setMovimientos([]);
-        setHayMasMovimientos(false);
-        setOffsetMovimientos(0);
-      } else {
-        const pagina = (movRes.data ?? []) as VMayorAuxiliar[];
-        setMovimientos([...pagina].reverse());
-        setOffsetMovimientos(pagina.length);
-        setHayMasMovimientos(pagina.length === PAGINA_MOVIMIENTOS);
-      }
+    const partidas = partidasRes.error ? null : (partidasRes.data ?? []) as VPartidaEstado[];
+    setPartidasEstado(partidas);
+    setAnticipos((anticiposRes.data ?? []) as VAnticipoCliente[]);
+    setFrenadas((frenadasRes.data ?? []) as VPartidasFrenadas[]);
+    setExtra(await leerExtra(supabase, clienteId, partidas));
+    setCargando(false);
 
-      setPartidasEstado((partidasEstadoRes.data ?? []) as VPartidaEstado[]);
-      setAnticipos((anticiposRes.data ?? []) as VAnticipoCliente[]);
-
-      const cadenaRows = (cadenaRes.data ?? []) as {
-        id: number;
-        partida_raiz_id: number;
-        entrega_numero: number;
-      }[];
-      setCadenaPorPartida(
-        Object.fromEntries(
-          cadenaRows.map((r) => [r.id, { partida_raiz_id: r.partida_raiz_id, entrega_numero: r.entrega_numero }])
-        )
-      );
-      const conteoPorRaiz: Record<number, number> = {};
-      for (const r of cadenaRows) {
-        conteoPorRaiz[r.partida_raiz_id] = (conteoPorRaiz[r.partida_raiz_id] ?? 0) + 1;
-      }
-      setEntregasPorRaiz(conteoPorRaiz);
-
-      const frenadas = (frenadasRes.data ?? []) as VPartidasFrenadas[];
-      setPartidasFrenadas(frenadas);
-
-      const listoPartidaIds = frenadas
-        .filter((f) => f.accion === "LISTO_PARA_COMPLETAR")
-        .map((f) => f.partida_id);
-
-      // Se trae para TODAS las partidas abiertas (no solo las LISTO_PARA_COMPLETAR):
-      // el aviso de "despachado, sincronizando" puede aplicar a cualquiera con
-      // inicio_computo = 'ENTREGA', que la vista ya filtra sola.
-      const idsAbiertas = ((partidasEstadoRes.data ?? []) as VPartidaEstado[])
-        .filter((p) => p.estado === "ABIERTA")
-        .map((p) => p.partida_id);
-
-      if (idsAbiertas.length > 0) {
-        const { data: frenteData } = await supabase
-          .from("v_frente_partida")
-          .select("partida_id, hito_id, despachado_en, despachado_sincronizando")
-          .in("partida_id", idsAbiertas);
-
-        setHitoPorPartida(
-          Object.fromEntries(
-            (frenteData ?? [])
-              .filter((f) => f.hito_id != null && listoPartidaIds.includes(f.partida_id as number))
-              .map((f) => [f.partida_id as number, f.hito_id as number])
-          )
-        );
-        setDespachoPorPartida(
-          Object.fromEntries(
-            (frenteData ?? [])
-              .filter((f) => f.despachado_sincronizando && f.despachado_en != null)
-              .map((f) => [
-                f.partida_id as number,
-                { despachado_en: f.despachado_en as string, despachado_sincronizando: true },
-              ])
-          )
-        );
-      } else {
-        setHitoPorPartida({});
-        setDespachoPorPartida({});
-      }
-
-      setCargando(false);
+    // "Despachado, sincronizando": lo marca la vista de frente por partida.
+    const abiertasIds = (partidas ?? []).filter((p) => p.estado === "ABIERTA").map((p) => p.partida_id);
+    if (!abiertasIds.length) { setDespachoPorPartida({}); return; }
+    const frente = await intentar(async () => {
+      const res = await supabase.from("v_frente_partida").select("partida_id, despachado_en, despachado_sincronizando").in("partida_id", abiertasIds);
+      if (res.error) throw res.error;
+      return (res.data ?? []) as { partida_id: number; despachado_en: string | null; despachado_sincronizando: boolean }[];
+    });
+    setDespachoPorPartida(Object.fromEntries((frente ?? []).filter((f) => f.despachado_sincronizando && f.despachado_en).map((f) => [f.partida_id, f.despachado_en!])));
   }
 
   useEffect(() => {
     if (fixture) {
       setCliente(fixture.cliente); setCredito(fixture.credito); setSaldo(fixture.saldo);
       setMovimientos(fixture.movimientos); setPartidasEstado(fixture.partidas); setAnticipos(fixture.anticipos);
-      setPartidasFrenadas(fixture.frenadas); setTieneApertura(true); setRol("auditor"); setCargando(false);
+      setFrenadas(fixture.frenadas); setTieneApertura(true); setRol("auditor"); setCargando(false);
       return;
     }
-    cargar();
+    cargar().catch((e) => { setError(mensajeError(e)); setCargando(false); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supabase, clienteId, fixture]);
-
-  useEffect(() => {
-    if (modalNCAbierto && modalRef.current && !modalRef.current.open) modalRef.current.showModal();
-  }, [modalNCAbierto]);
 
   async function cargarMasMovimientos() {
     setCargandoMasMovimientos(true);
     setErrorMovimientos(null);
-
-    const { data, error } = await supabase
-      .from("v_mayor_auxiliar")
-      .select("*")
-      .eq("cliente_id", clienteId)
-      .order("fecha_efectiva", { ascending: false })
-      .order("id", { ascending: false })
+    const { data, error } = await supabase.from("v_mayor_auxiliar").select("*").eq("cliente_id", clienteId)
+      .order("fecha_efectiva", { ascending: false }).order("id", { ascending: false })
       .range(offsetMovimientos, offsetMovimientos + PAGINA_MOVIMIENTOS - 1);
-
-    if (error) {
-      setErrorMovimientos(error.message);
-      setCargandoMasMovimientos(false);
-      return;
-    }
-
+    if (error) { setErrorMovimientos(error.message); setCargandoMasMovimientos(false); return; }
     const pagina = (data ?? []) as VMayorAuxiliar[];
     setMovimientos((prev) => [...[...pagina].reverse(), ...prev]);
     setOffsetMovimientos((prev) => prev + pagina.length);
@@ -295,513 +169,276 @@ export function ClientDetail({ fixture }: { fixture?: ClientFixture }) {
     setCargandoMasMovimientos(false);
   }
 
-  if (cargando) return <div className="loading-state" role="status">Consultando la cuenta del cliente…</div>;
-  if (error) return <div className="empty-state" role="alert"><h2>No pudimos cargar la ficha</h2><p>{error}</p><button className="btn btn-secondary" onClick={() => void cargar()}>Reintentar</button></div>;
-  if (!cliente) return <div>Cliente no encontrado.</div>;
-
-  const nombresMovimiento: Record<string, string> = { SALDO_APERTURA: "Saldo de apertura", CARGO: "Cargo", PAGO: "Pago", ANTICIPO: "Anticipo", NOTA_CREDITO: "Nota de crédito", AJUSTE: "Ajuste" };
-  const normalizarBusqueda = (value: string) => value.toLocaleLowerCase("es").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  const movimientosFiltrados = movimientos.filter(m => normalizarBusqueda([m.tipo, nombresMovimiento[m.tipo], m.fecha_efectiva, m.documento_interno, m.referencia, m.motivo, m.creado_por, m.monto].filter(Boolean).join(" ")).includes(normalizarBusqueda(busquedaMovimiento.trim())));
-  const partidasAbiertasList = partidasEstado.filter((p) => p.estado === "ABIERTA");
-  const partidasPagadasList = partidasEstado.filter((p) => p.estado === "PAGADA");
-  const partidasMostradas = tabPartidas === "ABIERTA" ? partidasAbiertasList : partidasPagadasList;
-
-  // Solo el trámite sin iniciar de la partida de mayor monto es accionable:
-  // si aparece en todas las filas deja de significar algo.
-  const montoMaximoAbierta = partidasAbiertasList.reduce(
-    (max, p) => Decimal.max(max, p.total),
-    new Decimal(0)
-  );
-  const totalImputado = partidasEstado.reduce((acc, p) => acc.plus(p.imputado), new Decimal(0));
-  const tramiteCompletoCount = partidasAbiertasList.filter(
-    (p) => p.hitos_obligatorios > 0 && p.hitos_cumplidos === p.hitos_obligatorios
-  ).length;
-  const hayPagosPorVerificar = Boolean(saldo && new Decimal(saldo.monto_en_revision).gt(0));
-
-  // Agrupa por partida_raiz_id preservando el orden relativo de cada grupo
-  // (la lista ya viene ordenada por antigüedad) y ordena cada grupo por
-  // entrega_numero — la raíz (1) primero, hijas después.
-  function agruparPorRaiz(
-    lista: VPartidaEstado[]
-  ): (VPartidaEstado & { entregaNumero: number; esHija: boolean; totalEntregas: number })[] {
-    const grupos = new Map<number, VPartidaEstado[]>();
-    const ordenGrupos: number[] = [];
-
-    for (const p of lista) {
-      const raizId = cadenaPorPartida[p.partida_id]?.partida_raiz_id ?? p.partida_id;
-      if (!grupos.has(raizId)) {
-        grupos.set(raizId, []);
-        ordenGrupos.push(raizId);
-      }
-      grupos.get(raizId)!.push(p);
-    }
-
-    const resultado: (VPartidaEstado & { entregaNumero: number; esHija: boolean; totalEntregas: number })[] = [];
-    for (const raizId of ordenGrupos) {
-      const items = grupos.get(raizId)!;
-      items.sort(
-        (a, b) =>
-          (cadenaPorPartida[a.partida_id]?.entrega_numero ?? 1) -
-          (cadenaPorPartida[b.partida_id]?.entrega_numero ?? 1)
-      );
-      for (const p of items) {
-        const entregaNumero = cadenaPorPartida[p.partida_id]?.entrega_numero ?? 1;
-        resultado.push({
-          ...p,
-          entregaNumero,
-          esHija: entregaNumero > 1,
-          totalEntregas: entregasPorRaiz[raizId] ?? 1,
-        });
-      }
-    }
-    return resultado;
-  }
-
-  function trabaDe(p: VPartidaEstado): string | null {
-    if (p.hitos_cumplidos === 0 && montoMaximoAbierta.gt(0) && new Decimal(p.total).eq(montoMaximoAbierta)) {
-      return "trámite sin iniciar";
-    }
-    if (p.dias_abierta > p.plazo_dias) {
-      return `abierta hace ${p.dias_abierta} días`;
-    }
-    return null;
-  }
-
-  function cerrarModalNC() {
-    setModalNCAbierto(false);
-    setMontoNC("");
-    setMotivoNC("");
-    setErrorNC(null);
-  }
-
-  async function confirmarNC(e: React.FormEvent) {
-    e.preventDefault();
-    setGuardandoNC(true);
-    setErrorNC(null);
-
-    const { error } = await supabase.rpc("registrar_nota_credito", {
-      p_cliente_id: clienteId,
-      p_monto: montoNC,
-      p_motivo: motivoNC,
-    });
-
-    if (error) {
-      setErrorNC(error.message);
-      setGuardandoNC(false);
-      return;
-    }
-
-    setGuardandoNC(false);
-    cerrarModalNC();
-    await cargar();
-  }
-
   async function subirComprobante(pagoId: number, file: File) {
-    const errorValidacion = validarArchivo(file);
-    if (errorValidacion) {
-      setErrorComprobante((prev) => ({ ...prev, [pagoId]: errorValidacion }));
-      return;
-    }
-
+    const fallar = (mensaje: string) => {
+      setErrorComprobante((prev) => ({ ...prev, [pagoId]: mensaje }));
+      setSubiendoComprobante((prev) => ({ ...prev, [pagoId]: false }));
+    };
+    const invalido = validarArchivo(file);
+    if (invalido) { fallar(invalido); return; }
     setSubiendoComprobante((prev) => ({ ...prev, [pagoId]: true }));
     setErrorComprobante((prev) => ({ ...prev, [pagoId]: null }));
 
     const subida = await subirEvidencia(supabase, `anticipos/${pagoId}`, file, usuario);
-    if (subida.error || !subida.data) {
-      setErrorComprobante((prev) => ({ ...prev, [pagoId]: subida.error ?? "No se pudo subir el archivo." }));
-      setSubiendoComprobante((prev) => ({ ...prev, [pagoId]: false }));
-      return;
-    }
-
+    if (subida.error || !subida.data) { fallar(subida.error ?? "No se pudo subir el archivo."); return; }
     // El endpoint usa la sesión y una RPC limitada para vincular el comprobante.
-    // desde el navegador.
     let respuesta: Response;
     try {
       respuesta = await fetch(`/api/pagos/${pagoId}/comprobante`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ evidencia_id: subida.data.evidenciaId }),
       });
-    } catch {
-      setErrorComprobante((prev) => ({
-        ...prev,
-        [pagoId]: "El archivo se subió pero no se pudo asociar al pago (sin conexión con el servidor).",
-      }));
-      setSubiendoComprobante((prev) => ({ ...prev, [pagoId]: false }));
-      return;
-    }
-
+    } catch { fallar("El archivo se subió pero no se pudo asociar al pago (sin conexión con el servidor)."); return; }
     if (!respuesta.ok) {
       const body = await respuesta.json().catch(() => ({}));
-      setErrorComprobante((prev) => ({
-        ...prev,
-        [pagoId]: body.error ?? "El archivo se subió pero no se pudo asociar al pago.",
-      }));
-      setSubiendoComprobante((prev) => ({ ...prev, [pagoId]: false }));
+      fallar(body.error ?? "El archivo se subió pero no se pudo asociar al pago.");
       return;
     }
-
     setSubiendoComprobante((prev) => ({ ...prev, [pagoId]: false }));
     await cargar();
   }
 
   async function abrirComprobante(path: string) {
-    // La pestaña se abre ANTES del await para no perder el gesto del usuario
-    // (mismo patrón que verDocumento en el expediente).
-    const ventana = window.open("", "_blank");
+    // La pestaña se abre ANTES del await para no perder el gesto del usuario.
+    const nueva = window.open("", "_blank");
     const url = await abrirArchivo(supabase, path);
-    if (!url) {
-      ventana?.close();
-      return;
-    }
-    if (ventana) {
-      ventana.location.href = url;
-    } else {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
+    if (!url) { nueva?.close(); return; }
+    if (nueva) nueva.location.href = url;
+    else window.open(url, "_blank", "noopener,noreferrer");
   }
 
-  return (
-    <div className="client-detail">
-      <Link href={fixture ? "/vista-previa" : "/clientes"} className="breadcrumb"><Icon name="back" size={16} />Clientes</Link>
-      <header className="page-header">
-        <div className="client-heading"><span className="client-avatar">{cliente.nombre.slice(0, 2).toUpperCase()}</span><div>
-          <h1 className="page-title">{cliente.nombre}</h1>
-          <p className="page-sub">{cliente.categoria.charAt(0) + cliente.categoria.slice(1).toLowerCase()} · NIT {cliente.nit ?? "sin registrar"} · {credito?.sector === "PUBLICO" ? "Sector público" : credito ? "Sector privado" : "Sin ficha de crédito"}</p>
-        </div></div>
-        {!fixture && <div className="header-actions"><Link href={`/clientes/${cliente.id}/editar`} className="btn btn-secondary">Editar ficha</Link>
-          {esAdmin && <button type="button" className="btn btn-secondary" onClick={() => setModalNCAbierto(true)}>Nota de crédito</button>}
-          {esAdmin && !tieneApertura && <Link href={`/apertura/${cliente.id}`} className="btn btn-orange">Cargar apertura</Link>}
-        </div>}
-      </header>
-      {erroresSecciones.length > 0 && <div className="banner-alerta" role="alert"><div><strong>Hay información que no pudimos consultar</strong><p>{erroresSecciones.join(" ")}</p><button className="btn-link" onClick={() => void cargar()}>Reintentar</button></div></div>}
-      {!tieneApertura && !erroresSecciones.some(e => e.startsWith("Apertura:")) && <div className="banner-warn"><Icon name="alert" /><span>Este cliente no tiene saldo de apertura. La cuenta puede no reflejar toda su deuda.</span></div>}
-      {hayPagosPorVerificar && <div className="pago-aviso"><Icon name="clock" /><div><strong>Pagos registrados · por verificar</strong><p>Los pagos ya están registrados. Su verificación actualizará el saldo contable de la cuenta.</p></div></div>}
-      <section className="balance-strip client-summary" aria-label="Saldos del cliente">
-        <div className="balance-primary"><span>Saldo contable</span><div className="metric-value money-favor"><Icon name="wallet" size={36} /><strong className="summary-value">{saldo ? formatBs(saldo.saldo_confirmado) : "No disponible"}</strong></div><small>{hayPagosPorVerificar ? "Pendiente de actualizar al verificar los pagos" : saldo?.situacion === "ACREEDOR" ? "Saldo a favor del cliente" : saldo?.situacion === "DEUDOR" ? "Deuda registrada en la cuenta" : saldo ? "Cuenta al día" : "No se pudo obtener el saldo"}</small></div>
-        <div><span>Saldo tras verificar pagos</span><div className="metric-value"><Icon name="chart" size={36} /><strong>{saldo ? formatBs(saldo.saldo_provisional) : "—"}</strong></div><small>Provisional · sujeto a verificación</small></div>
-        <div><span>Pagos por verificar</span><div className="metric-value money-overdue"><Icon name="clock" size={36} /><strong>{saldo ? formatBs(saldo.monto_en_revision) : "—"}</strong></div><small>{erroresSecciones.some(e => e.startsWith("Partidas:")) ? "Partidas no disponibles" : `${partidasAbiertasList.length} ${partidasAbiertasList.length === 1 ? "partida abierta" : "partidas abiertas"}`}</small></div>
-      </section>
-      <div className="client-workspace"><div className="client-main">
-      <Tabs id="cliente" label="Detalle del cliente" value={panel} onChange={next => { setPanel(next); if (next === "ANTICIPOS") setTabPartidas("ANTICIPO"); if (next === "PARTIDAS") setTabPartidas("ABIERTA"); }} items={[
-        { value: "CUENTA", label: "Cuenta corriente" }, { value: "PARTIDAS", label: "Partidas", count: erroresSecciones.some(e => e.startsWith("Partidas:")) ? undefined : partidasEstado.length },
-        { value: "ANTICIPOS", label: "Anticipos", count: erroresSecciones.some(e => e.startsWith("Anticipos:")) ? undefined : anticipos.length }, { value: "PENDIENTES", label: "Pendientes", count: erroresSecciones.some(e => e.startsWith("Pendientes:")) ? undefined : partidasFrenadas.length },
-      ]} />
-      <section id="cliente-panel" role="tabpanel" aria-labelledby={`cliente-tab-${panel}`} tabIndex={0}>
-      <div hidden={panel !== "PARTIDAS" && panel !== "ANTICIPOS"}>
-      <div className="client-panel-heading"><div><h2>{panel === "ANTICIPOS" ? "Anticipos y comprobantes" : "Partidas del cliente"}</h2><p>{panel === "ANTICIPOS" ? "Anticipos confirmados que todavía tienen saldo disponible." : "Consulta el estado de cada pedido y abre su expediente."}</p></div></div>
-      {panel === "ANTICIPOS" && saldo?.situacion === "ACREEDOR" && <div className="card" style={{ marginBottom: 12 }}><strong className="money-favor">El cliente tiene saldo a favor confirmado.</strong><p>El saldo de apertura y las notas de crédito figuran en Cuenta corriente. En Seller puedes aplicar el saldo disponible a una compra o a un pedido; aquí se actualizarán la cuenta y el pendiente del pedido.</p></div>}
-      {(
-        <div style={{ marginBottom: 20 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
-            {panel === "PARTIDAS" && <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.03em", fontWeight: 700 }}>
-              {`Partidas · ${formatBs(totalImputado.toString())} imputado · ${tramiteCompletoCount}/${partidasAbiertasList.length} con trámite completo`}
-            </div>}
-            <div hidden={panel === "ANTICIPOS"} style={panel === "ANTICIPOS" ? { display: "none" } : { display: "flex", gap: 10, flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className={tabPartidas === "ABIERTA" ? "btn btn-secondary" : "btn-link"}
-                onClick={() => setTabPartidas("ABIERTA")}
-              >
-                Abiertas ({partidasAbiertasList.length})
-              </button>
-              <button
-                type="button"
-                className={tabPartidas === "PAGADA" ? "btn btn-secondary" : "btn-link"}
-                onClick={() => setTabPartidas("PAGADA")}
-              >
-                Pagadas ({partidasPagadasList.length})
-              </button>
-              <button type="button" className={tabPartidas === "BAJAS" ? "btn btn-secondary" : "btn-link"} onClick={() => setTabPartidas("BAJAS")}>Bajas e historial</button>
+  if (cargando) return <div className="pantalla"><Cargando texto="Consultando la cuenta del cliente…" /></div>;
+  if (error) return <div className="pantalla"><NoDisponible que={`Ficha del cliente (${error})`} onRetry={() => void cargar()} /></div>;
+  if (!cliente) return <div className="pantalla"><Vacio>Cliente no encontrado.</Vacio></div>;
+
+  const fallo = (seccion: string) => erroresSecciones.some((e) => e.startsWith(`${seccion}:`));
+  const recargar = () => cargar(true);
+  const debe = saldo ? dec(saldo.saldo_confirmado) : null;
+  const porVerificar = saldo ? dec(saldo.monto_en_revision) : null;
+  const disponible = saldo && credito ? creditoDisponible(credito.limite_credito, saldo.saldo_confirmado) : null;
+  const abiertas = partidasEstado?.filter((p) => p.estado === "ABIERTA" && dec(p.pendiente).gt(0)) ?? null;
+  const pagoPendiente = extra.pagos?.find((p) => p.estado === "PROPUESTO")?.id;
+  const categoria = categoriaDe(cliente.categoria);
+
+  // Misma derivación que Pedidos y deudas, con los datos de un solo cliente.
+  const datos: Cobros = {
+    hoy: "", rol, usuario, nombre: "",
+    clientes: saldo ? [{ cliente_id: clienteId, cliente: cliente.nombre, categoria: cliente.categoria, saldo_confirmado: saldo.saldo_confirmado, monto_en_revision: saldo.monto_en_revision } as NonNullable<Cobros["clientes"]>[number]] : [],
+    clientesHermes: [{ id: clienteId, nombre: cliente.nombre, categoria: cliente.categoria, pos_cliente_id: extra.contacto?.pos_cliente_id ?? null }],
+    partidas: partidasEstado as Partida[] | null, pedidos: extra.pedidos, pagos: extra.pagos, aplicaciones: extra.aplicaciones,
+    autores: {}, preparacion: extra.preparacion, conNota: extra.conNota, revisiones: extra.revisiones,
+    respaldo: extra.respaldo, requisitos: extra.requisitos, seguimiento: null, error: null,
+  };
+  const ix = indices(datos);
+  const pedidos: FilaPedido[] = (extra.pedidos ?? []).map((p) => filaPedido(p, datos, ix));
+  const conPedido = new Set(pedidos.map((p) => p.id));
+  /** Partidas sin pedido visible (apertura, cargas manuales o pedidos no disponibles). */
+  const sueltas = (partidasEstado ?? []).filter((p) => p.pedido_id == null || !conPedido.has(p.pedido_id));
+  const conDocumentos = pedidos.filter((p) => p.despachado);
+  const seleccion = ventana && "id" in ventana ? pedidos.find((p) => p.id === ventana.id) : undefined;
+  const referencia = (partidaId: number) => {
+    const p = partidasEstado?.find((x) => x.partida_id === partidaId);
+    const pedido = p?.pedido_id != null ? extra.pedidos?.find((x) => x.id === p.pedido_id) : undefined;
+    return pedido ? numeroPedido(pedido) : p?.documento_interno ?? `Partida #${partidaId}`;
+  };
+  const movimientosFiltrados = movimientos.filter((m) =>
+    normal([m.tipo, NOMBRE_MOVIMIENTO[m.tipo], m.fecha_efectiva, m.documento_interno, m.referencia, m.motivo, m.creado_por, m.monto].filter(Boolean).join(" "))
+      .includes(normal(busquedaMovimiento.trim())));
+  const desde = extra.contacto?.creado_en
+    ? new Intl.DateTimeFormat("es-BO", { month: "long", year: "numeric", timeZone: "America/La_Paz" }).format(new Date(extra.contacto.creado_en))
+    : null;
+  const textoLimite = credito ? (credito.limite_credito == null ? "Sin registrar" : formatBs(credito.limite_credito)) : "No disponible";
+  const plazo = credito ? (credito.plazo_dias === 0 ? "Contado" : `${credito.plazo_dias} días`) : "No disponible";
+
+  const documentos = (f: FilaPedido) => f.despachado
+    ? <button type="button" className={`lk ${f.resumen?.completo ? "docs-ok" : "docs-falta"}`} onClick={() => setVentana({ tipo: "docs", id: f.id })}>{f.docs}</button>
+    : <span className="sm mu">{f.docs}</span>;
+  const cifra = (v: string | null) => (v === null ? "—" : formatBs(v));
+  const expediente = (partidaId: number) => `/clientes/${clienteId}/expediente/${partidaId}`;
+  const estadoSuelta = (p: VPartidaEstado) => <Pill tono={p.estado === "PAGADA" ? "ok" : "amb"}>{p.estado === "PAGADA" ? "Pagado" : "Por cobrar"}</Pill>;
+  const sincronizando = (p: VPartidaEstado) => despachoPorPartida[p.partida_id]
+    ? <div className="xs mu">Despachado el {formatDiaMes(despachoPorPartida[p.partida_id])} — sincronizando</div> : null;
+
+  return <div className="pantalla">
+    <Link href={fixture ? "/vista-previa" : "/clientes"} className="lk volver solo-escritorio">← Volver</Link>
+    <header className="row entre inicio-vertical">
+      <div className="col">
+        <div className="row"><h1 className="h1">{cliente.nombre}</h1><Pill tono="az">{nombreCategoria(cliente.categoria)}</Pill></div>
+        <span className="sm mu">NIT {cliente.nit ?? "sin registrar"} · Tel. {extra.contacto?.telefono || "sin registrar"}{desde && ` · cliente desde ${desde}`}</span>
+      </div>
+      {!fixture && <div className="row">
+        {rol === "admin" && <button type="button" className="b2" onClick={() => setVentana({ tipo: "nota" })}>Registrar nota de crédito</button>}
+        {rol === "gerente" && credito && <button type="button" className="b2" onClick={() => setVentana({ tipo: "credito" })}>Editar crédito</button>}
+      </div>}
+    </header>
+
+    {erroresSecciones.length > 0 && <div className="no-disponible" role="alert"><span>{erroresSecciones.join(" ")}</span><button type="button" className="lk" onClick={() => void cargar()}>Reintentar</button></div>}
+    {!tieneApertura && !fallo("Apertura") && <div className="regla">Este cliente no tiene saldo de apertura. La cuenta puede no reflejar toda su deuda.</div>}
+
+    <section aria-label="Saldo del cliente" className="card saldo">
+      <div className="col"><span className="sm mu">{debe?.lt(0) ? "Saldo a favor" : "Nos debe"}</span>
+        <strong className="num">{debe ? formatBs(debe.abs().toFixed(2)) : "No disponible"}</strong>
+        <span className="xs mu">confirmado{abiertas && ` · ${plural(abiertas.length, "pedido", "pedidos")}`}</span></div>
+      <div className="col calido"><span className="sm">Pagos por verificar</span>
+        <strong className="num">{porVerificar ? formatBs(porVerificar.toFixed(2)) : "No disponible"}</strong>
+        {porVerificar?.gt(0) && <Link className="lk xs" href={pagoPendiente ? `/pagos?pago=${pagoPendiente}` : "/pagos"}>Revisar el pago</Link>}</div>
+      <div className="col"><span className="sm mu">Si se confirma, quedará</span>
+        <strong className="num azul-texto">{debe && porVerificar ? formatBs(Decimal.max(0, debe.minus(porVerificar)).toFixed(2)) : "No disponible"}</strong>
+        <span className="xs mu">todavía no es definitivo</span></div>
+      <div className="col"><span className="sm mu">Crédito disponible</span>
+        {disponible ? <><strong className="num">{formatBs(disponible.disponible)} <span className="sm mu">de {formatBs(disponible.limite)}</span></strong><Barra porcentaje={disponible.uso} /></>
+          : <strong>{saldo && credito ? "Sin límite registrado" : "No disponible"}</strong>}</div>
+    </section>
+
+    {!fixture && (debe?.gt(0) || extra.seguimiento?.ultimo_contacto_en || extra.seguimiento?.proxima_fecha || extra.seguimiento === null) && <section aria-label="Seguimiento" className="card franja">
+      {extra.seguimiento === null ? <NoDisponible que="Seguimiento" onRetry={() => void cargar()} /> : <>
+        <span className="sm">Último contacto: {ultimoContacto(extra.seguimiento)}</span>
+        <ControlesSeguimiento supabase={supabase} rol={rol} cliente={{ id: clienteId, nombre: cliente.nombre }} fila={extra.seguimiento} onCambio={recargar} />
+      </>}
+    </section>}
+
+    <div className="pestanas"><Tabs id="cliente" label="Secciones del cliente" value={panel} onChange={setPanel} items={[
+      { value: "PARTIDAS", label: "Pedidos" }, { value: "PAGOS", label: "Pagos" }, { value: "CUENTA", label: "Movimientos" },
+      { value: "DOCUMENTOS", label: "Documentos" }, { value: "DATOS", label: "Datos y crédito" },
+    ]} /></div>
+
+    <section id="cliente-panel" role="tabpanel" aria-labelledby={`cliente-tab-${panel}`} className="panel-cliente">
+      {panel === "PARTIDAS" && <>
+        <div className="row">
+          <button type="button" className={`chip ${verBajas ? "" : "on"}`} aria-pressed={!verBajas} onClick={() => setVerBajas(false)}>Vigentes</button>
+          <button type="button" className={`chip ${verBajas ? "on" : ""}`} aria-pressed={verBajas} onClick={() => setVerBajas(true)}>Bajas e historial</button>
+        </div>
+        {verBajas ? <BajasPartidas clienteId={clienteId} fixture={fixture ? fixture.bajas ?? [] : undefined} /> : <>
+          {!fixture && extra.pedidos === null && <NoDisponible que="Pedidos" onRetry={() => void cargar()} />}
+          {fallo("Partidas") && <NoDisponible que="Cuentas de los pedidos" onRetry={() => void cargar()} />}
+          {pedidos.length === 0 && sueltas.length === 0 ? <Vacio>Sin pedidos para mostrar.</Vacio>
+            : compacto ? <div className="card lista">
+              {pedidos.map((f) => <button type="button" key={f.id} className="fila-movil" onClick={() => setVentana({ tipo: "pedido", id: f.id })}>
+                <span className="row entre nowrap"><strong className={f.anulado ? "tachado" : ""}>{f.numero}</strong><Pill tono={f.tono}>{f.estado}</Pill></span>
+                <span className="row entre sm mu nowrap"><span>{formatFechaHora(f.creadoEn)} · docs {f.docs}</span><strong className="num tinta">Falta {cifra(f.falta)}</strong></span>
+              </button>)}
+              {sueltas.map((p) => <Link key={`p${p.partida_id}`} href={expediente(p.partida_id)} className="fila-movil">
+                <span className="row entre nowrap"><strong>{p.documento_interno}</strong>{estadoSuelta(p)}</span>
+                <span className="row entre sm mu nowrap"><span>{p.referencia ?? "Sin pedido"}</span><strong className="num tinta">Falta {formatBs(p.pendiente)}</strong></span>
+                {sincronizando(p)}
+              </Link>)}
             </div>
-          </div>
+            : <div className="tw"><table className="t">
+              <thead><tr><th>Pedido</th><th>Fecha</th><th>Total</th><th>Pagado</th><th>Falta</th><th>Estado</th><th>Documentos</th><th><span className="sr-only">Abrir</span></th></tr></thead>
+              <tbody>
+                {pedidos.map((f) => <tr key={f.id} className={f.anulado ? "anul" : ""}>
+                  <td><button type="button" className={`lk fuerte ${f.anulado ? "tachado" : ""}`} onClick={() => setVentana({ tipo: "pedido", id: f.id })}>{f.numero}</button></td>
+                  <td className="num">{formatFechaHora(f.creadoEn)}</td><td className="num">{cifra(f.total)}</td><td className="num">{cifra(f.pagado)}</td>
+                  <td className="num"><strong>{cifra(f.falta)}</strong></td><td><Pill tono={f.tono}>{f.estado}</Pill></td><td>{documentos(f)}</td>
+                  <td><button type="button" className="b2" onClick={() => setVentana({ tipo: "pedido", id: f.id })}>Ver</button></td>
+                </tr>)}
+                {sueltas.map((p) => <tr key={`p${p.partida_id}`}>
+                  <td><strong>{p.documento_interno}</strong>{sincronizando(p)}</td>
+                  <td className="num">{formatDiaMes(p.creado_en.slice(0, 10))}</td><td className="num">{formatBs(p.total)}</td><td className="num">{formatBs(p.imputado)}</td>
+                  <td className="num"><strong>{formatBs(p.pendiente)}</strong></td><td>{estadoSuelta(p)}</td><td className="mu sm">—</td>
+                  <td><Link className="b2 enlace-boton" href={expediente(p.partida_id)}>Ver</Link></td>
+                </tr>)}
+              </tbody>
+            </table></div>}
+        </>}
+      </>}
 
-          {tabPartidas === "BAJAS" ? <BajasPartidas clienteId={clienteId} fixture={fixture ? fixture.bajas ?? [] : undefined} /> : tabPartidas === "ANTICIPO" ? (
-            <>
-              {anticipos.length === 0 && (
-                <div className="card" style={{ color: "var(--muted)" }}>Sin anticipos.</div>
-              )}
-              {anticipos.map((a) => {
-                const saldoFavor = new Decimal(a.saldo_favor);
-                const monto = new Decimal(a.monto);
-                const imputado = new Decimal(a.imputado);
-                const subiendo = subiendoComprobante[a.pago_id];
-                const errorArchivo = errorComprobante[a.pago_id];
-
-                return (
-                  <div key={a.pago_id} className="card" style={{ marginBottom: 8 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <span className="money-favor" style={{ fontSize: 17 }}>
-                          {formatBs(saldoFavor.toString())} a favor
-                        </span>
-                        {a.no_imputar && <span className="badge badge-no-imputar">No imputar</span>}
-                      </div>
-                      {a.tiene_comprobante && a.comprobante_path ? (
-                        <button
-                          type="button"
-                          className="adjunto-clip"
-                          onClick={() => abrirComprobante(a.comprobante_path!)}
-                        >
-                          {a.comprobante_nombre ?? "Comprobante"}
-                        </button>
-                      ) : puedeSubir ? (
-                        <div>
-                          <span className="aviso-ambar-chip" style={{ marginRight: 8 }}>Sin comprobante</span>
-                          <input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp,application/pdf"
-                            className="subida-input"
-                            disabled={subiendo}
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              e.target.value = "";
-                              if (file) subirComprobante(a.pago_id, file);
-                            }}
-                          />
-                          {subiendo && <span style={{ fontSize: 11.5, color: "var(--muted)", marginLeft: 6 }}>Subiendo…</span>}
-                        </div>
-                      ) : (
-                        <span className="aviso-ambar-chip">Sin comprobante</span>
-                      )}
-                    </div>
-                    {errorArchivo && <div className="subida-error">{errorArchivo}</div>}
-                    <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 6 }}>
-                      Original {formatBs(monto.toString())}
-                      {a.devuelto_monto && new Decimal(a.devuelto_monto).gt(0) && <> · Devuelto {formatBs(a.devuelto_monto)}</>}
-                      {imputado.gt(0) && <> · {formatBs(imputado.toString())} ya aplicado</>}
-                    </div>
-                    <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-                      {a.medio} · recibido {a.fecha_recepcion}
-                      {a.referencia && <> · {a.referencia}</>}
-                    </div>
-                  </div>
-                );
-              })}
-            </>
-          ) : (
-            <>
-              {partidasMostradas.length === 0 && (
-                <div className="card" style={{ color: "var(--muted)" }}>
-                  {tabPartidas === "ABIERTA" ? "Sin partidas abiertas." : "Sin partidas pagadas todavía."}
-                </div>
-              )}
-
-              {agruparPorRaiz(partidasMostradas).map((p) => {
-            const pendiente = new Decimal(p.pendiente);
-            const pagada = p.estado === "PAGADA" || pendiente.lte(0);
-            const enRevision = new Decimal(p.en_revision);
-            const estadoPago = resumirPago(p);
-            const traba = tabPartidas === "ABIERTA" ? trabaDe(p) : null;
-            const despacho = tabPartidas === "ABIERTA" ? despachoPorPartida[p.partida_id] : undefined;
-            // documento_interno ya trae el sufijo "· Entrega N" armado desde
-            // la base para las hijas; la raíz sigue mostrando su referencia
-            // como siempre, para que el caso sin hijas quede idéntico.
-            const titulo = p.esHija ? p.documento_interno : (p.referencia ?? p.documento_interno);
-
-            return (
-              <Link
-                key={p.partida_id}
-                href={`/clientes/${clienteId}/expediente/${p.partida_id}`}
-                className="card"
-                style={{
-                  display: "block",
-                  marginBottom: 8,
-                  marginLeft: p.esHija ? 24 : 0,
-                  textDecoration: "none",
-                  color: "inherit",
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 13, fontWeight: 700 }}>{titulo}</span>
-                    {p.estado === "PAGADA" && <span className="badge badge-pagada">Pagada</span>}
-                    {!p.esHija && p.totalEntregas > 1 && (
-                      <span className="badge">{p.totalEntregas} entregas</span>
-                    )}
-                  </div>
-                  <span className="money" style={{ fontSize: 15, fontWeight: 800 }}>
-                    {formatBs(p.total)}
-                  </span>
-                </div>
-                <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 6, fontSize: 12 }}>
-                  <span className={pagada ? "money-acreedor" : ""}>
-                    {pagada ? "Pagada" : estadoPago?.porVerificar.gt(0) ? estadoPago.mensaje : `Falta registrar ${formatBs(pendiente.toString())}`}
-                  </span>
-                  <span style={{ color: "var(--muted)" }}>
-                    Trámite {p.hitos_cumplidos}/{p.hitos_obligatorios}
-                    {p.proximo_hito ? estadoPago?.porVerificar.gt(0) && p.proximo_hito === "Pago" ? " · verificación del pago pendiente" : ` · falta ${p.proximo_hito}` : ""}
-                  </span>
-                  {traba && (
-                    <span style={{ color: "var(--alerta)" }}>{traba}</span>
-                  )}
-                </div>
-                {enRevision.gt(0) && (
-                  <div style={{ fontSize: 11.5, color: "var(--provisional)", marginTop: 4 }}>
-                    Pago registrado: {estadoPago ? formatBs(estadoPago.registrado.toString()) : "No disponible"} · Por verificar: {formatBs(enRevision.toString())}
-                    {estadoPago && estadoPago.sinRegistro.gt(0) && <> · Sin pago registrado: {formatBs(estadoPago.sinRegistro.toString())}</>}
-                  </div>
-                )}
-                {despacho && (
-                  <div className="nota-sincronizando">
-                    Despachado el {formatDiaMes(despacho.despachado_en)} — sincronizando con el sistema
-                  </div>
-                )}
-              </Link>
-            );
+      {panel === "PAGOS" && <>
+        {!fixture && extra.pagos === null ? <NoDisponible que="Pagos" onRetry={() => void cargar()} /> : <div className="card lista">
+          {(extra.pagos ?? []).map((p) => {
+            const apps = extra.aplicaciones?.filter((a) => a.pago_id === p.id) ?? [];
+            const tono = p.estado === "PROPUESTO" ? "amb" : p.estado === "RECHAZADO" ? "rj" : p.estado === "ANULADO" ? "gr" : "ok";
+            const texto = p.estado === "PROPUESTO" ? "Por verificar" : p.estado === "RECHAZADO" ? "Rechazado" : p.estado === "ANULADO" ? "Anulado" : "Confirmado";
+            return <div className="fila-pago" key={p.id}>
+              <div className="col"><strong className="num">{formatBs(p.monto)} · {nombreMedio(p.medio)}</strong>
+                <span className="xs mu">{cuandoFue(p.creado_en)}{apps.length > 0 && ` · aplicado a ${apps.map((a) => referencia(a.partida_id)).join(", ")}`}{p.estado === "RECHAZADO" && p.motivo_rechazo && ` · «${p.motivo_rechazo}»`}</span></div>
+              <div className="row"><Pill tono={tono}>{texto}</Pill>{p.estado === "PROPUESTO" && <Link className="b1 enlace-boton" href={`/pagos?pago=${p.id}`}>Revisar</Link>}</div>
+            </div>;
           })}
-            </>
-          )}
-        </div>
-      )}
+          {(extra.pagos ?? []).length === 0 && <span className="sm mu relleno">Sin pagos registrados.</span>}
+        </div>}
 
-      </div>
-      <div hidden={panel !== "PENDIENTES"}>
-      <div className="client-panel-heading"><div><h2>Pendientes del expediente</h2><p>Documentos, facturas y vencimientos que requieren atención.</p></div></div>
-      {partidasFrenadas.length === 0 && <div className="empty-state"><h3>Sin pendientes del expediente</h3><p>No hay bloqueos registrados para este cliente.</p></div>}
-      {partidasFrenadas.length > 0 && (
-        <div style={{ marginBottom: 20 }}>
-          <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.03em", fontWeight: 700, marginBottom: 8 }}>
-            Documentación y seguimiento
-          </div>
-          <div className="table">
-            <div className="table-head" style={{ gridTemplateColumns: "1.3fr 1fr 90px 2fr auto" }}>
-              <div>Partida</div>
-              <div>Frente</div>
-              <div>Días</div>
-              <div>Estado</div>
-              <div></div>
+        {fallo("Anticipos") ? <NoDisponible que="Anticipos" onRetry={() => void cargar()} /> : anticipos.length > 0 && <>
+          <span className="lbl">SALDO A FAVOR Y COMPROBANTES</span>
+          <div className="card lista">{anticipos.map((a) => <div className="fila-pago" key={a.pago_id}>
+            <div className="col">
+              <strong className="num verde">{formatBs(a.saldo_favor)} a favor</strong>
+              {a.no_imputar && <span className="pill bg-gr">No imputar</span>}
+              <span className="xs mu">Original {formatBs(a.monto)}{a.devuelto_monto && dec(a.devuelto_monto).gt(0) ? ` · Devuelto ${formatBs(a.devuelto_monto)}` : ""}{dec(a.imputado).gt(0) ? ` · ${formatBs(a.imputado)} ya aplicado` : ""}</span>
+              <span className="xs mu">{nombreMedio(a.medio)} · recibido {a.fecha_recepcion}{a.referencia && ` · ${a.referencia}`}</span>
+              {errorComprobante[a.pago_id] && <span className="error" role="alert">{errorComprobante[a.pago_id]}</span>}
             </div>
-            {partidasFrenadas.map((p) => {
-              const info = MOTIVO_INFO[p.motivo];
-              const accionInfo = ACCION_INFO[p.accion];
-              const hitoId = hitoPorPartida[p.partida_id];
-              const href = `/clientes/${clienteId}/expediente/${p.partida_id}${hitoId ? `#hito-${hitoId}` : ""}`;
-              return (
-                <div key={p.partida_id} className="table-row" style={{ gridTemplateColumns: "1.3fr 1fr 90px 2fr auto" }}>
-                  <div>
-                    <span style={{ fontSize: 12.5 }}>{p.documento_interno}</span>
-                    <div className="money" style={{ fontSize: 12 }}>{formatBs(p.saldo_partida)}</div>
-                  </div>
-                  <span style={{ fontSize: 12, color: "var(--muted)" }}>{p.frente ?? "—"}</span>
-                  <span style={{ fontSize: 12, color: "var(--muted)" }}>
-                    {p.dias} {p.dias === 1 ? "día" : "días"} {p.dias_concepto}
-                  </span>
-                  <div>
-                    {info && (
-                      <span className={`badge ${info.className}`} style={{ marginRight: 8 }}>
-                        {info.label}
-                      </span>
-                    )}
-                    <span style={{ fontSize: 12 }}>
-                      {accionInfo.texto}
-                      {p.accion === "FALTA_DOCUMENTO" && <> {p.habilitantes_detalle ?? "—"}</>}
-                    </span>
-                  </div>
-                  <Link href={href} className="btn btn-secondary">
-                    {accionInfo.boton}
-                  </Link>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+            {a.tiene_comprobante && a.comprobante_path
+              ? <button type="button" className="lk" onClick={() => void abrirComprobante(a.comprobante_path!)}>{a.comprobante_nombre ?? "Comprobante"}</button>
+              : puedeGestionarEvidencia(rol) ? <label className="col"><span className="xs ambar">Sin comprobante</span>
+                  <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={subiendoComprobante[a.pago_id]}
+                    onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void subirComprobante(a.pago_id, file); }} />
+                  {subiendoComprobante[a.pago_id] && <span className="xs mu">Subiendo…</span>}
+                </label>
+              : <span className="xs ambar">Sin comprobante</span>}
+          </div>)}</div>
+        </>}
+      </>}
 
-      </div>
-      <div hidden={panel !== "CUENTA"}>
-      <div className="client-panel-heading"><div><h2>Movimientos de cuenta</h2><p>Cargos, pagos y ajustes, en orden cronológico.</p></div><span className="quiet-count">{movimientos.length} movimientos cargados</span></div>
-      {errorMovimientos && (
-        <div className="card" style={{ marginBottom: 12 }}>
-          <div className="field-error" style={{ marginBottom: 10 }}>
-            No se pudieron cargar los movimientos ({errorMovimientos}).
-          </div>
-          <button type="button" className="btn btn-secondary" onClick={() => void cargar()}>
-            Reintentar
-          </button>
-        </div>
-      )}
+      {panel === "CUENTA" && <>
+        {errorMovimientos && <NoDisponible que="Movimientos" onRetry={() => void cargar()} />}
+        <label className="buscador"><input aria-label="Buscar movimientos" placeholder="Buscar por movimiento, fecha o referencia" value={busquedaMovimiento} onChange={(e) => setBusquedaMovimiento(e.target.value)} /></label>
+        {hayMasMovimientos && !errorMovimientos && <button type="button" className="b2" disabled={cargandoMasMovimientos} onClick={() => void cargarMasMovimientos()}>{cargandoMasMovimientos ? "Cargando…" : "Cargar movimientos anteriores"}</button>}
+        {!errorMovimientos && (movimientosFiltrados.length === 0 ? <Vacio>{movimientos.length ? "Sin coincidencias." : "Sin movimientos todavía."}</Vacio>
+          : <div className="tw"><table className="t">
+            <caption className="sr-only">Cuenta corriente de {cliente.nombre}</caption>
+            <thead><tr><th scope="col">Fecha</th><th scope="col">Movimiento</th><th scope="col">Cargo</th><th scope="col">Abono</th><th scope="col">Saldo</th></tr></thead>
+            <tbody>{movimientosFiltrados.map((m) => <tr key={m.id}>
+              <td className="num">{m.fecha_efectiva}</td>
+              <td><div className="col"><strong>{NOMBRE_MOVIMIENTO[m.tipo] ?? m.tipo}{m.documento_interno && ` · ${m.documento_interno}`}</strong>{(m.motivo || m.referencia) && <span className="xs mu">{m.motivo ?? m.referencia}</span>}<span className="xs mu">Registrado por {m.creado_por}</span></div></td>
+              <td className="num">{dec(m.monto).gt(0) ? formatBs(m.monto) : ""}</td>
+              <td className="num verde">{dec(m.monto).lt(0) ? formatBs(dec(m.monto).abs().toFixed(2)) : ""}</td>
+              <td className="num"><strong>{formatBs(m.saldo_corrido)}</strong></td>
+            </tr>)}</tbody>
+          </table></div>)}
+        <p className="sm mu">Solo movimientos confirmados. Un pago por verificar aparece aquí cuando se confirma.</p>
+      </>}
 
-      {hayMasMovimientos && !errorMovimientos && (
-        <div style={{ marginBottom: 10 }}>
-          <button type="button" className="btn btn-secondary" disabled={cargandoMasMovimientos} onClick={cargarMasMovimientos}>
-            {cargandoMasMovimientos ? "Cargando…" : "Cargar movimientos anteriores"}
-          </button>
-        </div>
-      )}
+      {panel === "DOCUMENTOS" && <>
+        {categoria && <div className="regla">{REGLA_RESPALDO[categoria]}</div>}
+        {!fixture && (extra.pedidos === null || extra.respaldo === null) ? <NoDisponible que="Documentos" onRetry={() => void cargar()} />
+          : conDocumentos.length === 0 ? <Vacio>Los documentos aparecen cuando un pedido se despacha.</Vacio>
+          : <div className="card lista">{conDocumentos.map((f) => {
+              const faltan = extra.requisitos?.get(f.id)?.filter((r) => r.estado === "falta").map((r) => r.etiqueta) ?? [];
+              const linea = f.resumen?.completo ? "Respaldo completo" : faltan.length ? `Falta: ${queFalta(faltan)}` : f.resumen?.espera_pago ? "Solo falta el comprobante, llega con el pago" : textoRespaldo(false, true, f.resumen);
+              return <div className="fila-pago" key={f.id}>
+                <div className="col crece"><strong>{f.numero}</strong><span className="xs mu">{linea}</span></div>
+                <div className="col avance"><span className="sm">{f.docs}</span><Barra porcentaje={f.resumen?.total ? Math.round((f.resumen.cumplidos / f.resumen.total) * 100) : 0} /></div>
+                <button type="button" className="b2" onClick={() => setVentana({ tipo: "docs", id: f.id })}>Abrir</button>
+              </div>;
+            })}</div>}
+        {frenadas.length > 0 && <>
+          <span className="lbl">PENDIENTES DEL EXPEDIENTE</span>
+          <div className="card lista">{frenadas.map((p) => <div className="fila-pago" key={p.partida_id}>
+            <div className="col crece"><strong>{p.documento_interno} · {formatBs(p.saldo_partida)}</strong><span className="xs mu">{p.frente ?? "Sin frente"} · {plural(p.dias, "día", "días")} {p.dias_concepto}{p.habilitantes_detalle && ` · falta ${p.habilitantes_detalle}`}</span></div>
+            <Link className="b2 enlace-boton" href={expediente(p.partida_id)}>Ver expediente</Link>
+          </div>)}</div>
+        </>}
+      </>}
 
-      <label className="search-field movement-search"><Icon name="search" size={18} /><input aria-label="Buscar movimientos" placeholder="Buscar por movimiento, fecha o referencia…" value={busquedaMovimiento} onChange={e => setBusquedaMovimiento(e.target.value)} /></label>
-      <div className="movement-table-wrapper">
-        <table className="movement-table"><caption className="sr-only">Cuenta corriente de {cliente.nombre}</caption>
-          <thead><tr><th scope="col">Fecha</th><th scope="col">Movimiento</th><th scope="col">Cargo</th><th scope="col">Abono</th><th scope="col">Saldo corrido</th></tr></thead>
-          <tbody>{movimientosFiltrados.map(m => <tr key={m.id}>
-            <td data-label="Fecha">{m.fecha_efectiva}</td>
-            <td data-label="Movimiento"><strong>{nombresMovimiento[m.tipo] ?? m.tipo}</strong>{m.documento_interno && <span className="movement-ref">{m.documento_interno}</span>}{(m.motivo || m.referencia) && <small>{m.motivo ?? m.referencia}</small>}<small>Registrado por: {m.creado_por || "Usuario no registrado"}</small></td>
-            <td data-label="Cargo" className="money">{new Decimal(m.monto).gt(0) ? formatBs(m.monto) : "—"}</td><td data-label="Abono" className="money-acreedor">{new Decimal(m.monto).lt(0) ? formatBs(new Decimal(m.monto).abs().toFixed(2)) : "—"}</td>
-            <td data-label="Saldo corrido" className={new Decimal(m.saldo_corrido).lt(0) ? "money-acreedor" : "money"}>{formatBs(m.saldo_corrido)}</td>
-          </tr>)}</tbody>
-        </table>
-        {movimientosFiltrados.length === 0 && <div className="empty-state"><h3>{errorMovimientos ? "Movimientos no disponibles" : movimientos.length ? "Sin coincidencias" : "Sin movimientos todavía"}</h3><p>{errorMovimientos ? "Reintenta la consulta para ver esta cuenta." : movimientos.length ? "Prueba con otra fecha o referencia. La búsqueda usa los movimientos cargados." : "Aquí aparecerán los cargos, pagos y ajustes de la cuenta."}</p></div>}
-      </div>
+      {panel === "DATOS" && <div className="card ficha-datos">
+        <div className="col"><span className="xs mu">Categoría</span><strong>{nombreCategoria(cliente.categoria)}</strong></div>
+        <div className="col"><span className="xs mu">NIT</span><strong>{cliente.nit ?? "Sin registrar"}</strong></div>
+        <div className="col"><span className="xs mu">Teléfono</span><strong>{extra.contacto?.telefono || "Sin registrar"}</strong></div>
+        <div className="col"><span className="xs mu">Sector</span><strong>{credito ? (credito.sector === "PUBLICO" ? "Público" : "Privado") : "No disponible"}</strong></div>
+        <div className="col"><span className="xs mu">Límite de crédito</span><strong className="num">{textoLimite}</strong></div>
+        <div className="col"><span className="xs mu">Plazo</span><strong>{plazo}</strong></div>
+        {!fixture && <div className="row ancho">
+          {rol === "gerente" && credito && <button type="button" className="b2" onClick={() => setVentana({ tipo: "credito" })}>Editar crédito</button>}
+          <Link className="b2 enlace-boton" href={`/clientes/${clienteId}/editar`}>Editar ficha</Link>
+          {rol === "admin" && !tieneApertura && <Link className="b2 enlace-boton" href={`/apertura/${clienteId}`}>Cargar apertura</Link>}
+        </div>}
+      </div>}
+    </section>
 
-      </div>
-      </section>
-      </div><aside className="client-side"><section className="glass-panel client-credit"><h2>Condiciones de crédito</h2>
-      <div className="credit-facts"><span>Límite de crédito<strong>{credito?.limite_credito ? formatBs(credito.limite_credito) : "Sin registrar"}</strong></span><span>Plazo<strong>{credito ? `${credito.plazo_dias} días` : "—"}</strong></span><span>Inicio del plazo<strong>{credito?.inicio_computo === "FACTURA" ? "Factura" : credito?.inicio_computo === "ENTREGA" ? "Entrega" : credito ? "Contado" : "—"}</strong></span></div>
-
-      <div className="credit-facts"><span>Disponible<strong className="money-favor">{saldo && credito?.limite_credito != null ? formatBs(Decimal.max(0, new Decimal(credito.limite_credito).minus(Decimal.max(0, saldo.saldo_confirmado))).toFixed(2)) : "No disponible"}</strong></span></div>
-      <p className="credit-note">Límite menos deuda confirmada. Los pagos por verificar no aumentan el disponible.</p>
-      {saldo && credito?.limite_credito != null && new Decimal(credito.limite_credito).gt(0) && <div className="credit-track" aria-hidden="true"><div style={{ width: `${Decimal.min(100, Decimal.max(0, saldo.saldo_confirmado).div(credito.limite_credito).mul(100)).toNumber()}%` }} /></div>}
-      </section><section className="glass-panel open-items"><div className="section-heading"><h2>Partidas abiertas</h2><Icon name="folder" size={20} /></div>
-        {erroresSecciones.some(e => e.startsWith("Partidas:")) ? <p>No disponibles. Reintenta la consulta.</p> : partidasAbiertasList.length === 0 ? <p>No hay partidas abiertas.</p> : <>{partidasAbiertasList.slice(0, 5).map(p => <Link key={p.partida_id} href={fixture ? "/vista-previa/cliente" : `/clientes/${cliente.id}/expediente/${p.partida_id}`} className="open-item"><span>{p.documento_interno}<small>Abrir expediente</small></span><strong>{formatBs(p.pendiente)}</strong><Icon name="arrow" size={15} /></Link>)}{partidasAbiertasList.length > 5 && <button className="btn-link" onClick={() => setPanel("PARTIDAS")}>Ver las {partidasAbiertasList.length} partidas</button>}</>}
-      </section></aside></div>
-
-      {modalNCAbierto && (
-        <dialog ref={modalRef} className="modal-overlay" aria-labelledby="nota-credito-title" onCancel={(event) => { if (guardandoNC) event.preventDefault(); else cerrarModalNC(); }}>
-          <form className="card modal-card" onClick={(e) => e.stopPropagation()} onSubmit={confirmarNC}>
-            <h2 id="nota-credito-title" style={{ fontSize: 20, marginBottom: 20 }}>Registrar nota de crédito</h2>
-
-            <div className="field">
-              <label htmlFor="montoNC">Monto (Bs)</label>
-              <input
-                id="montoNC"
-                type="number"
-                min="0"
-                step="0.01"
-                className="input"
-                value={montoNC}
-                onChange={(e) => setMontoNC(e.target.value)}
-                autoFocus
-                required
-              />
-              <div className="field-hint">A favor del cliente. No hace falta poner el signo, la base lo resuelve.</div>
-            </div>
-
-            <div className="field">
-              <label htmlFor="motivoNC">Motivo</label>
-              <textarea
-                id="motivoNC"
-                className="textarea"
-                rows={3}
-                value={motivoNC}
-                onChange={(e) => setMotivoNC(e.target.value)}
-                required
-              />
-            </div>
-
-            {errorNC && <div className="field-error" style={{ marginBottom: 14 }}>{errorNC}</div>}
-
-            <div style={{ display: "flex", gap: 10 }}>
-              <button type="button" className="btn btn-secondary" onClick={cerrarModalNC} disabled={guardandoNC}>
-                Cancelar
-              </button>
-              <button type="submit" className="btn btn-orange" disabled={guardandoNC}>
-                {guardandoNC ? "Guardando…" : "Confirmar"}
-              </button>
-            </div>
-          </form>
-        </dialog>
-      )}
-    </div>
-  );
+    {ventana?.tipo === "nota" && <VentanaNotaCredito supabase={supabase} cliente={{ id: clienteId, nombre: cliente.nombre }} onClose={() => setVentana(null)} onCambio={recargar} />}
+    {ventana?.tipo === "credito" && credito && <VentanaCredito supabase={supabase} cliente={{ id: clienteId, nombre: cliente.nombre }} credito={credito} onClose={() => setVentana(null)} onCambio={recargar} />}
+    {ventana?.tipo === "pedido" && seleccion && <HojaPedido key={seleccion.id} fila={seleccion} rol={rol} supabase={supabase} onClose={() => setVentana(null)} onDocumentos={() => setVentana({ tipo: "docs", id: seleccion.id })} onCambio={recargar} />}
+    {ventana?.tipo === "docs" && seleccion && <HojaDocumentos key={`d${seleccion.id}`} pedido={seleccion} supabase={supabase} onClose={() => setVentana(null)} />}
+  </div>;
 }
