@@ -22,7 +22,8 @@ import { filaPedido, indices, numeroPedido, type FilaPedido } from "@/lib/filas-
 import { intentar, leerExtra, SIN_EXTRA, type ExtraFicha } from "@/lib/ficha-cliente";
 import type { Cobros, Partida } from "@/lib/use-cobros";
 import { ControlesSeguimiento } from "@/components/claro/Seguimiento";
-import { HojaDocumentos, HojaPedido } from "@/components/claro/HojaPedido";
+import { HojaPedido } from "@/components/claro/HojaPedido";
+import { VentanaDocumentos } from "@/components/claro/VentanaDocumentos";
 import { VentanaCredito, VentanaNotaCredito } from "@/components/claro/VentanasCliente";
 import { Barra, Cargando, NoDisponible, Pill, useCompacto, Vacio } from "@/components/claro/ui";
 import type {
@@ -439,6 +440,6 @@ export function ClientDetail({ fixture }: { fixture?: ClientFixture }) {
     {ventana?.tipo === "nota" && <VentanaNotaCredito supabase={supabase} cliente={{ id: clienteId, nombre: cliente.nombre }} onClose={() => setVentana(null)} onCambio={recargar} />}
     {ventana?.tipo === "credito" && credito && <VentanaCredito supabase={supabase} cliente={{ id: clienteId, nombre: cliente.nombre }} credito={credito} onClose={() => setVentana(null)} onCambio={recargar} />}
     {ventana?.tipo === "pedido" && seleccion && <HojaPedido key={seleccion.id} fila={seleccion} rol={rol} supabase={supabase} onClose={() => setVentana(null)} onDocumentos={() => setVentana({ tipo: "docs", id: seleccion.id })} onCambio={recargar} />}
-    {ventana?.tipo === "docs" && seleccion && <HojaDocumentos key={`d${seleccion.id}`} pedido={seleccion} supabase={supabase} onClose={() => setVentana(null)} />}
+    {ventana?.tipo === "docs" && seleccion && <VentanaDocumentos key={`d${seleccion.id}`} pedido={seleccion} rol={rol} supabase={supabase} onClose={() => setVentana(null)} onCambio={recargar} />}
   </div>;
 }

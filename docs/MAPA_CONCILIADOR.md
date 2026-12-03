@@ -23,9 +23,10 @@ Las rutas operativas están en `app/(app)`.
 | `/clientes/nuevo` | Alta de cliente y condiciones de crédito | `app/(app)/clientes/nuevo/page.tsx` |
 | `/clientes/[id]` | Cuenta corriente, partidas, anticipos y pendientes | `components/ClientDetail.tsx` |
 | `/clientes/[id]/editar` | Condiciones de crédito | `app/(app)/clientes/[id]/editar/page.tsx` |
-| `/clientes/[id]/expediente/[partidaId]` | Hitos, documentos, origen, fechas, anulación y división de partidas | `app/(app)/clientes/[id]/expediente/[partidaId]/page.tsx` |
+| `/clientes/[id]/expediente/[partidaId]` | Historial documental anterior (solo lectura), origen, fechas, anulación y división de partidas | `app/(app)/clientes/[id]/expediente/[partidaId]/page.tsx` |
 | `/pagos` | Revisión, confirmación y rechazo de pagos (`/conciliacion` redirige aquí) | `components/claro/Pagos.tsx`, `lib/use-cobros.ts` |
-| `/captura` | Captura y envío de documentos, con cola de reintentos | `app/(app)/captura/page.tsx`, `lib/captura/` |
+| `/documentos` | Respaldo de cada pedido despachado, compartido con el Seller | `components/claro/Documentos.tsx`, `components/claro/VentanaDocumentos.tsx`, `lib/documentos.ts`, `lib/documentos-datos.ts` |
+| `/captura` | Aviso de que la captura se retiró; permite descargar lo que quedó sin enviar en el dispositivo | `app/(app)/captura/page.tsx` |
 | `/apertura`, `/apertura/[id]` | Carga de saldos iniciales; acceso de administrador | `app/(app)/apertura/` |
 | `/tesoreria`, `/proveedores`, `/resultados` | Pantallas con fuentes pendientes de integrar | `components/FinancialCoverage.tsx` |
 | `/vista-previa` y subrutas | Vistas con datos sintéticos | `app/vista-previa/`; solo desarrollo con `HERMES_UI_PREVIEW=1` |
@@ -58,15 +59,17 @@ Los comprobantes pasan por `app/api/pagos/[id]/comprobante/route.ts`, con sesió
 
 ### Expedientes
 
-Una partida reúne hitos y documentos. La pantalla permite revisar documentos, completar hitos, registrar fechas, anular o dividir partidas mediante RPC.
+Los documentos se cargan por pedido: bucket `pedido-adjuntos`, el mismo que usa el Seller, con las funciones `public.pedido_respaldo_*` y `public.pedido_adjuntos_*`. No se borran archivos.
+
+El expediente anterior (`hermes.documento`, `hito`, bucket `documentos-expediente`) queda como historial: la pantalla permite verlo, registrar fechas, anular o dividir partidas.
 
 `obtener_origen_expediente` y `obtener_detalle_pedido_cation` recuperan el origen comercial. `lib/expediente-origen.ts` y `components/ExpedienteOrigen.tsx` lo presentan. El despacho de almacén se distingue de la recepción física del cliente.
 
-RPC de edición relevantes: `revisar_documento`, `completar_hito`, `subir_documento`, `registrar_fechas_partida`, `anular_partida` y `partir_partida`.
+RPC de edición que usa esa pantalla: `registrar_fechas_partida`, `anular_partida_auditada` y `partir_partida`.
 
 ### Captura e ingesta
 
-`lib/captura/db.ts`, `comprimir.ts` y `queue.ts` gestionan almacenamiento local de páginas, compresión, cola y reintentos. Los archivos se envían al bucket `documentos-expediente`.
+`lib/captura/` se conserva, pero ninguna pantalla envía ya archivos desde ahí; `/captura` solo lee la cola local.
 
 La API heredada de agentes está en `app/api/expediente/`: `upload-url`, `ingesta`, `resolver`, `bandeja` y `partida/[id]`. `lib/api/agente.ts` autentica por secreto de agente y usa un cliente privilegiado de servidor. Su funcionamiento desplegado no se verificó en este mapeo.
 

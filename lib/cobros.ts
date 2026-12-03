@@ -79,6 +79,12 @@ const PERMITIDOS: Record<Categoria, TipoComprobante[]> = {
   mayoreo: ["voucher_pago", "foto_cheque", "comprobante_pago"],
 };
 
+/** Tipo de respaldo que corresponde al medio; null si la categoría no lo admite. */
+export function tipoComprobanteDeMedio(medio: string, categoria: Categoria): TipoComprobante | null {
+  const tipo = TIPO_DE_MEDIO[medio];
+  return tipo && PERMITIDOS[categoria].includes(tipo) ? tipo : null;
+}
+
 export function notaRespaldo(medio: string, categoria: string | null | undefined): string | null {
   const cat = categoriaDe(categoria);
   const tipo = TIPO_DE_MEDIO[medio];
@@ -323,6 +329,7 @@ export type RequisitoRespaldo = {
   documentos: number;
   excepcion_motivo: string | null;
   excepcion_por: string | null;
+  excepcion_en?: string | null;
 };
 
 export function queFalta(etiquetas: string[]) {

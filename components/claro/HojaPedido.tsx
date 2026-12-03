@@ -3,11 +3,11 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { mensajeError, REGLA_RESPALDO, textoPaso, type Categoria, type RequisitoRespaldo } from "@/lib/cobros";
+import { mensajeError, textoPaso } from "@/lib/cobros";
 import type { FilaPedido } from "@/lib/filas-cobros";
 import { formatBs } from "@/lib/money";
 import { puedeConfirmarPagos, type Rol } from "@/lib/roles";
-import { Barra, Pill, useAviso, Ventana } from "./ui";
+import { Pill, useAviso, Ventana } from "./ui";
 
 const bs = (v: string | null) => (v === null ? "—" : formatBs(v));
 
@@ -67,61 +67,5 @@ export function HojaPedido({ fila, rol, supabase, onClose, onDocumentos, onCambi
     {titulo && <span className="sm mu">Título: «{titulo}»</span>}
     {fila.revisadoPor && <span className="gestionado">✓ Revisado por {fila.revisadoPor}</span>}
     {partida !== null && fila.clienteId != null && <button type="button" className="lk" onClick={() => router.push(`/clientes/${fila.clienteId}/expediente/${partida}`)}>Abrir expediente</button>}
-  </Ventana>;
-}
-
-const ESTADO_REQUISITO: Record<RequisitoRespaldo["estado"], string> = {
-  cargado: "Cargado",
-  falta: "Falta",
-  no_requerido: "No requerido",
-  opcional_vacio: "Opcional · sin cargar",
-  espera_pago: "Se pide cuando el pedido esté pagado",
-};
-
-/** Lista de respaldo, solo lectura. La carga de archivos llega en la parte B. */
-export function HojaDocumentos({ pedido, supabase, onClose }: {
-  pedido: { id: number; numero: string; cliente: string; categoria: Categoria | null; categoriaTxt: string };
-  supabase: SupabaseClient<any, any>; onClose: () => void;
-}) {
-  const [lista, setLista] = useState<RequisitoRespaldo[] | null>(null);
-  const [error, setError] = useState(false);
-  const [intento, setIntento] = useState(0);
-
-  useEffect(() => {
-    let activo = true;
-    setLista(null); setError(false);
-    void (async () => {
-      try {
-        const res = await supabase.schema("public").rpc("pedido_respaldo_estado", { p_pedido_ids: [pedido.id] });
-        if (res.error) throw res.error;
-        if (activo) setLista((res.data ?? []) as RequisitoRespaldo[]);
-      } catch { if (activo) setError(true); }
-    })();
-    return () => { activo = false; };
-  }, [pedido.id, supabase, intento]);
-
-  const cuentan = lista?.filter((r) => !r.opcional && r.estado !== "no_requerido") ?? [];
-  const hechos = cuentan.filter((r) => r.estado === "cargado").length;
-
-  return <Ventana titulo={`Documentos · ${pedido.numero}`} subtitulo={`${pedido.cliente} · ${pedido.categoriaTxt}`} onClose={onClose}
-    botones={<button type="button" className="b1" onClick={onClose}>Cerrar</button>}>
-    {pedido.categoria && <div className="regla">{REGLA_RESPALDO[pedido.categoria]}</div>}
-    {error && <div className="no-disponible" role="alert"><span>No disponible</span><button type="button" className="lk" onClick={() => setIntento((n) => n + 1)}>Reintentar</button></div>}
-    {!error && lista === null && <span className="sm mu" role="status">Consultando documentos…</span>}
-    {lista !== null && lista.length === 0 && <span className="sm mu">No hay requisitos disponibles para este pedido.</span>}
-    {lista !== null && lista.length > 0 && <>
-      <div className="col"><strong className="sm">Respaldo {hechos} de {cuentan.length}</strong><Barra porcentaje={cuentan.length ? Math.round((hechos / cuentan.length) * 100) : 100} /></div>
-      <ul className="requisitos">{lista.map((r) => <li key={r.requisito}>
-        <span className={`caja ${r.estado === "cargado" ? "ok" : ""}`} aria-hidden="true">{r.estado === "cargado" ? "✓" : ""}</span>
-        <div className="col">
-          <strong className="sm">{r.etiqueta}{r.obligatorio && <span className="pill bg-rj">Obligatorio</span>}{r.opcional && <span className="pill bg-gr">Opcional</span>}</strong>
-          <span className={`xs estado-${r.estado}`}>{ESTADO_REQUISITO[r.estado] ?? r.estado}
-            {r.estado === "cargado" && r.documentos > 0 && ` · ${r.documentos === 1 ? "1 documento" : `${r.documentos} documentos`}`}
-            {r.estado === "no_requerido" && r.excepcion_motivo && ` · «${r.excepcion_motivo}»${r.excepcion_por ? ` (${r.excepcion_por})` : ""}`}
-          </span>
-        </div>
-      </li>)}</ul>
-      <span className="xs mu">Los archivos se cargan en el Seller; aquí se ven en modo lectura.</span>
-    </>}
   </Ventana>;
 }

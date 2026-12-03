@@ -106,46 +106,44 @@ export default function CargarAperturaPage() {
     router.push("/apertura");
   }
 
-  if (paso === "cargando") return <div>Cargando…</div>;
+  if (paso === "cargando") return <div className="pantalla"><div className="card vacio" role="status">Cargando…</div></div>;
 
   if (paso === "sin_permiso") {
     return (
-      <div className="card" style={{ maxWidth: 480 }}>
-        Solo el rol <b>admin</b> puede cargar saldos de apertura.
-      </div>
+      <div className="pantalla"><div className="card tarjeta angosta">
+        <span>Solo el rol <b>admin</b> puede cargar saldos de apertura.</span>
+      </div></div>
     );
   }
 
   if (paso === "ya_cargada") {
     return (
-      <div className="card" style={{ maxWidth: 480 }}>
-        <b>{cliente?.nombre}</b> ya tiene un saldo de apertura cargado.
-        <div style={{ marginTop: 8, display: "flex", gap: 10 }}>
-          <Link href={`/clientes/${clienteId}`} className="btn btn-secondary">
+      <div className="pantalla"><div className="card tarjeta angosta">
+        <span><b>{cliente?.nombre}</b> ya tiene un saldo de apertura cargado.</span>
+        <div className="row">
+          <Link href={`/clientes/${clienteId}`} className="b2 enlace-boton">
             Ver ficha
           </Link>
-          <Link href="/apertura" className="btn btn-primary">
+          <Link href="/apertura" className="b1 enlace-boton">
             Siguiente pendiente →
           </Link>
         </div>
-      </div>
+      </div></div>
     );
   }
 
   return (
-    <div style={{ maxWidth: 480 }}>
-      <Link href={`/clientes/${clienteId}`} className="btn-link">
+    <div className="pantalla angosta">
+      <Link href={`/clientes/${clienteId}`} className="lk volver">
         ← Ficha del cliente
       </Link>
-      <div className="page-title" style={{ marginTop: 8 }}>
-        Cargar saldo de apertura
-      </div>
-      <div className="page-sub">
-        {cliente?.nombre} · corte al {fechaCorte || "—"}
-      </div>
+      <header className="col">
+        <h1 className="h1">Cargar saldo de apertura</h1>
+        <span className="mu">{cliente?.nombre} · corte al {fechaCorte || "—"}</span>
+      </header>
 
       {paso === "formulario" && (
-        <form onSubmit={irAConfirmar} className="card">
+        <form onSubmit={irAConfirmar} className="card tarjeta formulario">
           <div className="field">
             <label htmlFor="monto">Saldo al corte (Bs)</label>
             <input
@@ -171,14 +169,14 @@ export default function CargarAperturaPage() {
             />
           </div>
           {error && <div className="field-error" style={{ marginBottom: 14 }}>{error}</div>}
-          <button type="submit" className="btn btn-orange">
+          <button type="submit" className="b1">
             Continuar
           </button>
         </form>
       )}
 
       {(paso === "confirmar" || paso === "enviando") && monto && (
-        <div className="card">
+        <div className="card tarjeta formulario">
           <div style={{ fontSize: 12, color: "var(--muted)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.03em" }}>
             Confirmar carga
           </div>
@@ -207,10 +205,10 @@ export default function CargarAperturaPage() {
           {error && <div className="field-error" style={{ marginTop: 14 }}>{error}</div>}
 
           <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setPaso("formulario")} disabled={paso === "enviando"}>
+            <button type="button" className="b2" onClick={() => setPaso("formulario")} disabled={paso === "enviando"}>
               Volver
             </button>
-            <button type="button" className="btn btn-orange" onClick={confirmar} disabled={paso === "enviando"}>
+            <button type="button" className="b1" onClick={confirmar} disabled={paso === "enviando"}>
               {paso === "enviando" ? "Cargando…" : "Confirmar carga"}
             </button>
           </div>

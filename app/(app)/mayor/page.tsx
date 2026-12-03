@@ -25,7 +25,7 @@ export default async function MayorPage({ searchParams }: { searchParams: Promis
   let clientes: ClienteMayor[] = [];
   try { resultado = await consultarMayor(supabase, filtro); clientes = resultado.clientes; }
   catch (e) { error = e instanceof Error ? e.message : 'No pudimos consultar el mayor de cartera.'; }
-  return <div className="mayor-page"><header className="mayor-heading"><div><span className="eyebrow">Cuentas por cobrar</span><h1>Mayor de cartera</h1><p>Cómo cambia la deuda: cargos, pagos, anticipos, notas de crédito y ajustes.</p></div></header>
+  return <div className="pantalla mayor-page"><header className="col solo-escritorio"><h1 className="h1">Mayor de cartera</h1><span className="mu">Cómo cambia la deuda: cargos, pagos, anticipos, notas de crédito y ajustes.</span></header>
     <FiltrosMayor filtro={filtro} clientes={clientes} />
     {error && <section className="glass-panel empty-state" role="alert"><h2>Mayor no disponible</h2><p>{error}</p><p>No se muestran saldos parciales. Revisa el período y vuelve a consultar.</p></section>}
     {resultado && <MayorCartera key={JSON.stringify(filtro)} informe={resultado.informe} consultadoEn={resultado.consultadoEn} />}

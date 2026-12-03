@@ -14,7 +14,8 @@ import { puedeConfirmarPagos } from "@/lib/roles";
 import { confirmadosHoy, pagosPorVerificar, useCobros, type Cobros } from "@/lib/use-cobros";
 import { Barra, Buscador, Cargando, Etiqueta, NoDisponible, Pill, useAviso, useCompacto, Vacio } from "./ui";
 import { ControlesSeguimiento } from "./Seguimiento";
-import { HojaDocumentos, HojaPedido, marcarRevisado } from "./HojaPedido";
+import { HojaPedido, marcarRevisado } from "./HojaPedido";
+import { VentanaDocumentos } from "./VentanaDocumentos";
 
 export type Pestana = "actividad" | "deudas" | "documentos";
 
@@ -242,7 +243,7 @@ export function PantallaPedidos({ inicial = "actividad" }: { inicial?: Pestana }
 
     {hoja?.tipo === "pedido" && filaSel && <HojaPedido key={filaSel.id} fila={filaSel} rol={datos.rol} supabase={supabase}
       onClose={() => setHoja(null)} onDocumentos={() => setHoja({ tipo: "docs", id: filaSel.id })} onCambio={recargar} />}
-    {hoja?.tipo === "docs" && filaSel && <HojaDocumentos key={`d${filaSel.id}`} pedido={filaSel} supabase={supabase} onClose={() => setHoja(null)} />}
+    {hoja?.tipo === "docs" && filaSel && <VentanaDocumentos key={`d${filaSel.id}`} pedido={filaSel} rol={datos.rol} supabase={supabase} onClose={() => setHoja(null)} onCambio={recargar} />}
   </div>;
 }
 

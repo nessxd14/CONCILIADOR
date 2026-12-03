@@ -9,6 +9,8 @@ import { createClient } from "./supabase/client";
 import { obtenerSesionHermes } from "./supabase/session";
 import { useHermesRefresh } from "./supabase/use-refresh";
 import { leerPaginas } from "./paginate";
+import { trozos } from "./trozos";
+import { pedidosEntregados } from "./documentos";
 import { hoyLocal } from "./fechas";
 import type { Rol } from "./roles";
 import { CATEGORIAS_CONCILIADOR, type VClienteCartera } from "./types";
@@ -96,8 +98,7 @@ const SIN_REGULARIZACION = "idempotencia_clave.is.null,idempotencia_clave.not.li
 
 export const EVENTO_PENDIENTES = "cobros:pendientes";
 
-export const trozos = <T,>(lista: T[], n: number) =>
-  Array.from({ length: Math.ceil(lista.length / n) }, (_, i) => lista.slice(i * n, i * n + n));
+export { trozos };
 
 /** null ante cualquier fallo: la pantalla muestra "No disponible". */
 async function intentar<T>(leer: () => Promise<T>): Promise<T | null> {
@@ -169,7 +170,9 @@ export async function leerCobros(supabase: ReturnType<typeof createClient>): Pro
 
   const idsPedidos = pedidos?.map((p) => p.id) ?? [];
   const idsAbiertos = pedidos?.filter((p) => p.estado === "ABIERTO").map((p) => p.id) ?? [];
-  const idsDespachados = pedidos?.filter((p) => p.estado === "COMPLETADO").map((p) => p.id) ?? [];
+  // Respaldo de lo completado (ficha y tablero) y de lo entregado (pendientes).
+  const entregados = pedidosEntregados(partidas ?? []);
+  const idsDespachados = pedidos?.filter((p) => p.estado !== "CANCELADO" && (p.estado === "COMPLETADO" || entregados.has(p.id))).map((p) => p.id) ?? [];
   const deudores = clientes?.filter((c) => Number(c.saldo_confirmado) > 0).map((c) => c.cliente_id) ?? [];
 
   const [preparacion, notas, revisiones, resumen, seguimiento] = await Promise.all([

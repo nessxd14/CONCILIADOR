@@ -3,6 +3,7 @@ import { categoriaDe, estadoPedido, filaDeuda, nombreCategoria, pasoPedido, queF
 import { calcularRangoActividad, formatFechaHora } from "./fechas";
 import { diaLaPaz, horaLaPaz } from "./cobros";
 import type { Cobros, Partida, Pedido } from "./use-cobros";
+import { pedidosEntregados } from "./documentos";
 
 export type Periodo = "hoy" | "7" | "30";
 
@@ -79,10 +80,11 @@ export function pedidosDelPeriodo(pedidos: Pedido[], periodo: Periodo, hoy: stri
 
 export function filasDeudas(d: Cobros, ix = indices(d)) {
   if (!d.clientes) return null;
+  const entregados = pedidosEntregados(d.partidas ?? []);
   return d.clientes.filter((c) => Number(c.saldo_confirmado) > 0).map((c) => {
     const base = filaDeuda(c, d.partidas === null ? null : ix.porCliente.get(c.cliente_id) ?? []);
     const pendientes = d.respaldo && d.partidas
-      ? new Set((ix.porCliente.get(c.cliente_id) ?? []).map((p) => p.pedido_id).filter((id) => id != null && (d.respaldo!.get(id)?.pendientes ?? 0) > 0)).size
+      ? new Set((ix.porCliente.get(c.cliente_id) ?? []).map((p) => p.pedido_id).filter((id) => id != null && entregados.has(id) && (d.respaldo!.get(id)?.pendientes ?? 0) > 0)).size
       : null;
     return {
       ...base,
@@ -96,8 +98,13 @@ export function filasDeudas(d: Cobros, ix = indices(d)) {
   }).sort((a, b) => Number(b.debe) - Number(a.debe));
 }
 
+/** Pedidos despachados (con entrega registrada) y no anulados, según las reglas de respaldo. */
+export function filasDespachadas(d: Cobros, ix = indices(d)) {
+  if (!d.pedidos || !d.respaldo || !d.partidas) return null;
+  const entregados = pedidosEntregados(d.partidas);
+  return d.pedidos.filter((p) => p.estado !== "CANCELADO" && entregados.has(p.id)).map((p) => filaPedido(p, d, ix));
+}
+
 export function filasDocumentos(d: Cobros, ix = indices(d)) {
-  if (!d.pedidos || !d.respaldo) return null;
-  return d.pedidos.filter((p) => p.estado === "COMPLETADO" && (d.respaldo!.get(p.id)?.pendientes ?? 0) > 0)
-    .map((p) => filaPedido(p, d, ix));
+  return filasDespachadas(d, ix)?.filter((f) => (f.resumen?.pendientes ?? 0) > 0) ?? null;
 }

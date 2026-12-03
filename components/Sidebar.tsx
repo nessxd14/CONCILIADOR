@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useHermesRefresh } from "@/lib/supabase/use-refresh";
 import { EVENTO_PENDIENTES } from "@/lib/use-cobros";
+import { contarPedidosPendientes, EVENTO_DOCUMENTOS } from "@/lib/documentos-datos";
 
 const D = {
   resumen: "M4 20V10M10 20V4M16 20v-7M22 20H2", pedidos: "M3 4h2l2.4 11h11L21 8H7M9 20h.01M17 20h.01", pagos: "M3 6h18v13H3zM3 10h18M7 15h4",
@@ -19,7 +20,7 @@ type Item = { clave: Clave; label: string; href?: string };
 
 const TITULOS: [string, string][] = [
   ["/pedidos", "Pedidos y deudas"], ["/pagos", "Pagos por verificar"], ["/resumen", "Resumen"], ["/clientes/nuevo", "Nuevo cliente"],
-  ["/clientes", "Clientes"], ["/compras", "Lo que nos piden"], ["/captura", "Documentos"], ["/mayor", "Mayor de cartera"],
+  ["/clientes", "Clientes"], ["/compras", "Lo que nos piden"], ["/documentos", "Documentos"], ["/captura", "Documentos"], ["/mayor", "Mayor de cartera"],
   ["/incidencias", "Incidencias"], ["/apertura", "Apertura de saldos"], ["/tesoreria", "Tesorería"], ["/proveedores", "Proveedores"], ["/resultados", "Resultados"],
 ];
 
@@ -49,6 +50,26 @@ function usePendientes(preview: boolean, pathname: string) {
   return pendientes;
 }
 
+/** Pedidos despachados con documentos pendientes; null mientras no se conozca. */
+function useDocumentosPendientes(preview: boolean) {
+  const [pendientes, setPendientes] = useState<number | null>(null);
+  const supabase = useMemo(() => (preview ? null : createClient()), [preview]);
+  async function contar() {
+    if (!supabase) return;
+    try { setPendientes(await contarPedidosPendientes(supabase)); } catch { setPendientes(null); }
+  }
+  // Recorre todos los despachados: se refresca con menos frecuencia que los pagos.
+  useHermesRefresh(contar, !preview, 300_000);
+  useEffect(() => {
+    void contar();
+    const oir = () => void contar();
+    window.addEventListener(EVENTO_DOCUMENTOS, oir);
+    return () => window.removeEventListener(EVENTO_DOCUMENTOS, oir);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supabase]);
+  return pendientes;
+}
+
 export function Sidebar({ email, rol, nombre = null, preview = false }: {
   email: string; rol: string | null; nombre?: string | null; preview?: boolean;
 }) {
@@ -58,6 +79,7 @@ export function Sidebar({ email, rol, nombre = null, preview = false }: {
   const [error, setError] = useState<string | null>(null);
   const [mas, setMas] = useState(false);
   const pendientes = usePendientes(preview, pathname);
+  const documentos = useDocumentosPendientes(preview);
   useEffect(() => setMas(false), [pathname]);
 
   const grupos: { titulo: string | null; items: Item[] }[] = [
@@ -73,7 +95,7 @@ export function Sidebar({ email, rol, nombre = null, preview = false }: {
       { clave: "precios", label: "Precios de venta" },
     ] },
     { titulo: "ADMINISTRACIÓN", items: [
-      { clave: "documentos", label: "Documentos", href: "/captura" },
+      { clave: "documentos", label: "Documentos", href: "/documentos" },
       { clave: "mayor", label: "Mayor de cartera", href: "/mayor" },
       { clave: "incidencias", label: "Incidencias", href: "/incidencias" },
       ...(rol === "admin" || preview ? [{ clave: "apertura" as const, label: "Apertura de saldos", href: "/apertura" }] : []),
@@ -87,7 +109,10 @@ export function Sidebar({ email, rol, nombre = null, preview = false }: {
     return `/vista-previa${href === "/pagos" ? "/conciliacion" : href}`;
   };
   const activo = (href: string) => (preview ? pathname === destino(href) : pathname === href || pathname.startsWith(`${href}/`));
-  const marca = (item: Item) => item.clave === "pagos" && Boolean(pendientes) && <span className="nb">{pendientes}</span>;
+  const marca = (item: Item) => {
+    const n = item.clave === "pagos" ? pendientes : item.clave === "documentos" ? documentos : null;
+    return Boolean(n) && <span className="nb">{n}</span>;
+  };
 
   const enlace = (item: Item) => item.href
     ? <Link key={item.clave} href={destino(item.href)} className={`nv ${activo(item.href) ? "on" : ""}`} aria-current={activo(item.href) ? "page" : undefined} onClick={() => setMas(false)}>
