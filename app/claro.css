@@ -352,3 +352,60 @@ a.nv:hover { background: #EEF4FB; }
 .pantalla .card.modal-card { padding: 22px; }
 .pantalla .mayor-detail dd, .pantalla .demanda-panel p { margin: 0; }
 @media (max-width: 767px) { .pantalla .btn, .pantalla .demanda-chip { min-height: 44px; } }
+
+/* ---------- pagos: comprobante, filtros y vistas del teléfono ---------- */
+
+.pantalla .comprobante-bloque { flex: 1 1 200px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pantalla .comprobante-bloque .comprobante { flex: 1 1 auto; }
+.pantalla .aviso-ambar { margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--calido); border: 1px solid var(--calido-borde); color: var(--ambar); font-size: 13px; }
+.pantalla .adjuntar-opciones { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.pantalla .adjuntar-opcion { position: relative; min-height: 110px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 14px; border: 1px dashed var(--borde-control); border-radius: 10px; background: #F7FAFD; color: var(--tinta); font-weight: 600; text-align: center; cursor: pointer; }
+.pantalla .adjuntar-opcion input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.pantalla .adjuntar-opcion:focus-within { outline: 3px solid var(--azul); outline-offset: 2px; }
+.pantalla .subiendo { display: flex; align-items: center; gap: 10px; padding: 16px; border: 1px dashed var(--azul); border-radius: 10px; background: #F2F8FF; font-weight: 600; }
+.pantalla .giro { width: 18px; height: 18px; flex: none; border-radius: 50%; border: 2.5px solid #DCE5F0; border-top-color: var(--azul); }
+.pantalla .solo-movil.solo-movil { display: none; }
+
+@media (max-width: 767px) {
+  .pantalla .solo-movil.solo-movil { display: flex; }
+  .pantalla .filtros-movil { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .pantalla .filtros-movil .chip { flex: none; }
+  /* Lista y detalle son dos vistas: nunca las dos a la vez. */
+  .pantalla .pagos.con-detalle .pagos-lista, .pantalla .pagos:not(.con-detalle) .pagos-detalle { display: none; }
+  .pantalla .pagos-detalle > .lk.solo-movil { align-self: flex-start; }
+  /* Confirmar y rechazar quedan a mano sobre la navegación inferior. */
+  .pantalla .pagos-detalle .acciones-pago { position: sticky; bottom: 72px; z-index: 5; margin: 0 -16px -16px; padding: 12px 16px; background: var(--carta); border-top: 1px solid var(--borde); border-radius: 0 0 12px 12px; flex-wrap: nowrap; }
+  .pantalla .pagos-detalle .acciones-pago > button { flex: 1; }
+}
+
+/* ---------- movimiento ---------- */
+
+.pantalla .b1, .pantalla .b2, .pantalla .bd, .pantalla .chip, .pantalla .lk, .pantalla .pg, .pantalla .linea-pago, .pantalla .comprobante, .pantalla .adjuntar-opcion, .nv, .bn {
+  transition: background-color .15s, border-color .15s, color .15s, box-shadow .18s, transform .12s, opacity .15s;
+}
+.pantalla .b1:active:not(:disabled), .pantalla .b2:active:not(:disabled), .pantalla .bd:active:not(:disabled), .pantalla .chip:active, .bn:active { transform: scale(.97); }
+.pantalla .pg:hover { border-color: #9DB3CF; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(15, 42, 74, .08); }
+.pantalla .pg.on:hover { border-color: var(--azul); }
+.pantalla .linea-pago:hover { background: #F2F8FF; }
+.pantalla .adjuntar-opcion:hover { border-color: var(--azul); background: #F2F8FF; }
+.pantalla .ventana-cerrar:hover { transform: rotate(90deg); }
+.pantalla .ventana-cerrar { transition: transform .25s, background-color .15s; }
+.pantalla .giro { animation: giro .8s linear infinite; }
+.pantalla .aparece { animation: aparece .26s ease both; }
+.pantalla .resultado, .pantalla .aviso-ambar, .pantalla .error { animation: aparece .26s ease both; }
+.pantalla dialog.ventana[open] { animation: emerge .22s ease both; }
+.pantalla dialog.ventana[open]::backdrop { animation: velo .2s ease both; }
+.aviso { animation: avisoEntra .26s ease both; }
+@keyframes giro { to { transform: rotate(360deg); } }
+@keyframes aparece { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes emerge { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes velo { from { opacity: 0; } to { opacity: 1; } }
+@keyframes avisoEntra { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translateX(-50%); } }
+@media (max-width: 767px) {
+  .pantalla dialog.ventana[open] { animation: subeHoja .28s cubic-bezier(.2, .8, .2, 1) both; }
+  @keyframes subeHoja { from { transform: translateY(100%); } to { transform: none; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pantalla *, .pantalla dialog.ventana[open], .pantalla dialog.ventana[open]::backdrop, .aviso, .nv, .bn { animation: none !important; transition: none !important; }
+  .pantalla .giro { animation: giro 1.6s linear infinite !important; }
+}

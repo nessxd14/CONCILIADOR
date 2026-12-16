@@ -162,3 +162,34 @@ const COMPARADORES: Record<OrdenClientes, (a: VClienteCartera, b: VClienteCarter
 export function ordenarClientes(clientes: VClienteCartera[], orden: OrdenClientes): VClienteCartera[] {
   return [...clientes].sort(COMPARADORES[orden] ?? COMPARADORES.nombre_asc);
 }
+
+const MESES_CORTOS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+/** "2026-12-05" o un instante → "5 dic" en hora de La Paz. */
+function diaCorto(valor: string): string {
+  const dia = valor.length <= 10 ? valor : new Intl.DateTimeFormat("en-CA", { timeZone: "America/La_Paz" }).format(new Date(valor));
+  const [, m, d] = dia.split("-").map(Number);
+  return `${d} ${MESES_CORTOS[m - 1]}`;
+}
+function bsCorto(valor: string): string {
+  const [entero, dec] = new Decimal(valor).abs().toFixed(2).split(".");
+  return `Bs ${entero.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${dec}`;
+}
+
+/**
+ * Columna extra que acompaña a un orden cuyo dato no se ve en la tabla.
+ * Así el usuario entiende por qué la lista quedó en ese orden. null: el dato ya está a la vista.
+ */
+export function columnaDeOrden(orden: OrdenClientes): { titulo: string; valor: (c: VClienteCartera) => string; vacio: (c: VClienteCartera) => boolean } | null {
+  switch (orden) {
+    case "vencido_desc":
+      return { titulo: "Vencido", valor: (c) => (new Decimal(c.monto_vencido).gt(0) ? bsCorto(c.monto_vencido) : "—"), vacio: (c) => !new Decimal(c.monto_vencido).gt(0) };
+    case "proximo_vencimiento_asc":
+      return { titulo: "Próximo vencimiento", valor: (c) => (c.proximo_vencimiento ? diaCorto(c.proximo_vencimiento) : "—"), vacio: (c) => !c.proximo_vencimiento };
+    case "ultimo_pago_desc":
+      return { titulo: "Último pago", valor: (c) => (c.ultimo_pago_en ? diaCorto(c.ultimo_pago_en) : "Sin pagos"), vacio: (c) => !c.ultimo_pago_en };
+    case "ultimo_movimiento_desc":
+      return { titulo: "Último movimiento", valor: (c) => (c.ultimo_movimiento_en ? diaCorto(c.ultimo_movimiento_en) : "—"), vacio: (c) => !c.ultimo_movimiento_en };
+    default:
+      return null;
+  }
+}

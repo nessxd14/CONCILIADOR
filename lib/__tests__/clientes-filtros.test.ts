@@ -164,3 +164,24 @@ describe("ordenarClientes", () => {
     expect(ordenarClientes([b, a1, a2], "saldo_desc").map((x) => x.cliente_id)).toEqual([1, 3, 2]);
   });
 });
+
+import { columnaDeOrden } from "../clientes-filtros";
+
+describe("columnaDeOrden", () => {
+  it("no agrega columna cuando el dato ya se ve", () => {
+    expect(columnaDeOrden("nombre_asc")).toBeNull();
+    expect(columnaDeOrden("saldo_desc")).toBeNull();
+  });
+  it("muestra el vencido con formato de moneda", () => {
+    const col = columnaDeOrden("vencido_desc")!;
+    expect(col.titulo).toBe("Vencido");
+    expect(col.valor(cliente({ cliente_id: 1, cliente: "A", monto_vencido: "12500.5" }))).toBe("Bs 12,500.50");
+    expect(col.valor(cliente({ cliente_id: 2, cliente: "B", monto_vencido: "0" }))).toBe("—");
+  });
+  it("muestra fechas cortas en hora de La Paz", () => {
+    expect(columnaDeOrden("proximo_vencimiento_asc")!.valor(cliente({ cliente_id: 1, cliente: "A", proximo_vencimiento: "2026-12-05" }))).toBe("5 dic");
+    // 02:00 UTC del 1 de diciembre todavía es 30 de noviembre en La Paz.
+    expect(columnaDeOrden("ultimo_pago_desc")!.valor(cliente({ cliente_id: 1, cliente: "A", ultimo_pago_en: "2026-12-01T02:00:00Z" }))).toBe("30 nov");
+    expect(columnaDeOrden("ultimo_pago_desc")!.valor(cliente({ cliente_id: 1, cliente: "A", ultimo_pago_en: null }))).toBe("Sin pagos");
+  });
+});
