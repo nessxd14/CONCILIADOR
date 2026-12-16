@@ -120,10 +120,12 @@ async function enTrozos<T>(ids: number[], n: number, consulta: (parte: number[])
   return partes.flat();
 }
 
-export async function leerCobros(supabase: ReturnType<typeof createClient>): Promise<Cobros> {
+/** `confirmadosDias` amplía la ventana de pagos confirmados (por defecto solo hoy; /pagos pide 30). */
+export async function leerCobros(supabase: ReturnType<typeof createClient>, confirmadosDias = 1): Promise<Cobros> {
   const hoy = hoyLocal();
   const desdeHoy = `${hoy}T00:00:00-04:00`;
   const hace30 = new Date(Date.now() - 30 * 86400000).toISOString();
+  const desdeConfirmados = confirmadosDias > 1 ? new Date(Date.now() - confirmadosDias * 86400000).toISOString() : desdeHoy;
 
   const sesion = await intentar(async () => {
     const s = await obtenerSesionHermes(supabase);
@@ -147,7 +149,7 @@ export async function leerCobros(supabase: ReturnType<typeof createClient>): Pro
     intentar(async () => {
       const [propuestos, confirmados, rechazados] = await Promise.all([
         filas<Pago>((a, b) => supabase.from("pago").select(CAMPOS_PAGO).eq("estado", "PROPUESTO").order("creado_en").order("id").range(a, b)),
-        filas<Pago>((a, b) => supabase.from("pago").select(CAMPOS_PAGO).in("estado", ["CONFIRMADO", "ACREDITADO"]).gte("confirmado_en", desdeHoy).or(SIN_REGULARIZACION).order("confirmado_en", { ascending: false }).order("id").range(a, b)),
+        filas<Pago>((a, b) => supabase.from("pago").select(CAMPOS_PAGO).in("estado", ["CONFIRMADO", "ACREDITADO"]).gte("confirmado_en", desdeConfirmados).or(SIN_REGULARIZACION).order("confirmado_en", { ascending: false }).order("id").range(a, b)),
         filas<Pago>((a, b) => supabase.from("pago").select(CAMPOS_PAGO).eq("estado", "RECHAZADO").gte("creado_en", hace30).order("creado_en", { ascending: false }).order("id").range(a, b)),
       ]);
       return [...propuestos, ...confirmados, ...rechazados];
@@ -218,7 +220,7 @@ export const pagosPorVerificar = (d: Cobros) => d.pagos?.filter((p) => p.estado 
 export const confirmadosHoy = (d: Cobros) =>
   d.pagos?.filter((p) => (p.estado === "CONFIRMADO" || p.estado === "ACREDITADO") && p.confirmado_en && diaLaPaz(p.confirmado_en) === d.hoy) ?? null;
 
-export function useCobros(pausado = false) {
+export function useCobros(pausado = false, confirmadosDias = 1) {
   const supabase = useMemo(() => createClient(), []);
   const [datos, setDatos] = useState<Cobros>(VACIO);
   const [cargando, setCargando] = useState(true);
@@ -226,7 +228,7 @@ export function useCobros(pausado = false) {
 
   function recargar(): Promise<void> {
     if (enCurso.current) return enCurso.current.then(() => recargar());
-    const consulta = leerCobros(supabase)
+    const consulta = leerCobros(supabase, confirmadosDias)
       .then((d) => {
         setDatos(d);
         // El menú muestra el mismo número que la pantalla.

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Decimal from "decimal.js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -10,10 +11,14 @@ import {
 import { MOTIVOS_ANTICIPO } from "@/lib/destino-pago";
 import { numeroPedido } from "@/lib/filas-cobros";
 import { formatBs } from "@/lib/money";
-import { puedeConfirmarPagos } from "@/lib/roles";
-import { abrirArchivo } from "@/lib/uploads";
-import { confirmadosHoy, pagosPorVerificar, useCobros, type Cobros, type Pago } from "@/lib/use-cobros";
-import { Cargando, Etiqueta, NoDisponible, useAviso, Vacio, Ventana } from "./ui";
+import { puedeConfirmarPagos, puedeGestionarEvidencia } from "@/lib/roles";
+import {
+  COMPROBANTE_OPCIONES, ESTADO_PAGO_OPCIONES, FILTROS_PAGOS_INICIALES, filtrarPagos, filtrosActivos, filtrosAParams, filtrosDesdeParams, ORDEN_PAGOS_OPCIONES, ordenarPagos,
+  PERIODO_OPCIONES, type ComprobanteFiltro, type EstadoPagoFiltro, type FiltrosPagos, type OrdenPagos, type PeriodoConfirmados,
+} from "@/lib/pagos-filtros";
+import { abrirArchivo, MIME_PERMITIDOS, subirEvidencia, validarArchivo } from "@/lib/uploads";
+import { useCobros, type Cobros, type Pago } from "@/lib/use-cobros";
+import { Buscador, Cargando, Etiqueta, NoDisponible, useAviso, Vacio, Ventana } from "./ui";
 
 type Comprobante = { path: string; nombre: string };
 
@@ -27,22 +32,55 @@ function registradoPor(d: Cobros, p: Pago) {
 export function PantallaPagos({ inicial }: { inicial?: number }) {
   const [elegido, setElegido] = useState<number | null>(inicial ?? null);
   const [ventana, setVentana] = useState(false);
-  const { datos, cargando, recargar, supabase } = useCobros(ventana);
-  useEffect(() => { if (inicial) setElegido(inicial); }, [inicial]);
+  const { datos, cargando, recargar, supabase } = useCobros(ventana, 30);
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  // Los filtros viven en la URL: sobreviven a recargar y se pueden compartir.
+  // La búsqueda va en estado local para que escribir no espere al router.
+  const desdeUrl = useMemo(() => filtrosDesdeParams(params), [params]);
+  const [busqueda, setBusqueda] = useState(desdeUrl.busqueda);
+  const filtros = useMemo<FiltrosPagos>(() => ({ ...desdeUrl, busqueda }), [desdeUrl, busqueda]);
+  const irA = (f: FiltrosPagos) => {
+    const qs = filtrosAParams(f, params).toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+  const cambiar = <K extends keyof FiltrosPagos>(k: K, v: FiltrosPagos[K]) => (k === "busqueda" ? setBusqueda(v as string) : irA({ ...filtros, [k]: v }));
+  const quitarFiltros = () => { setBusqueda(""); irA(FILTROS_PAGOS_INICIALES); };
+  useEffect(() => {
+    const deseado = busqueda.trim() ? busqueda : "";
+    if (deseado === (params.get("q") ?? "")) return;
+    const t = setTimeout(() => irA({ ...desdeUrl, busqueda }), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busqueda, params]);
+  // En el teléfono la lista y el detalle son dos vistas: se ve una a la vez.
+  const [enDetalle, setEnDetalle] = useState(Boolean(inicial));
+  const [hojaFiltros, setHojaFiltros] = useState(false);
+  useEffect(() => { if (inicial) { setElegido(inicial); setEnDetalle(true); } }, [inicial]);
 
-  const pendientes = pagosPorVerificar(datos);
-  const confirmados = confirmadosHoy(datos);
-  const rechazados = datos.pagos?.filter((p) => p.estado === "RECHAZADO") ?? null;
+  const visibles = useMemo(
+    () => (datos.pagos ? ordenarPagos(filtrarPagos(datos.pagos, filtros, datos.hoy, (id) => nombreCliente(datos, id)), filtros.orden, (id) => nombreCliente(datos, id)) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [datos, filtros],
+  );
+  const pendientes = visibles?.filter((p) => p.estado === "PROPUESTO") ?? null;
+  const confirmados = visibles?.filter((p) => p.estado === "CONFIRMADO" || p.estado === "ACREDITADO") ?? null;
+  const rechazados = visibles?.filter((p) => p.estado === "RECHAZADO") ?? null;
+  const medios = Array.from(new Set(datos.pagos?.map((p) => p.medio) ?? [])).sort();
+  const filtrado = JSON.stringify(filtros) !== JSON.stringify(FILTROS_PAGOS_INICIALES);
+  const activos = filtrosActivos(filtros, nombreMedio);
+  const tituloConfirmados = filtros.periodo === "hoy" ? "CONFIRMADOS HOY" : filtros.periodo === "7d" ? "CONFIRMADOS · 7 DÍAS" : "CONFIRMADOS · 30 DÍAS";
   const pago = datos.pagos?.find((p) => p.id === elegido) ?? (elegido === null ? pendientes?.[0] ?? confirmados?.[0] : undefined);
 
-  // En el teléfono el detalle queda debajo de las listas.
   const elegir = (id: number) => {
     setElegido(id);
-    if (window.matchMedia?.("(max-width: 767px)").matches) requestAnimationFrame(() => document.querySelector(".pagos-detalle")?.scrollIntoView({ behavior: "smooth" }));
+    if (window.matchMedia?.("(max-width: 767px)").matches) { setEnDetalle(true); window.scrollTo({ top: 0 }); }
   };
+  const volverALista = () => { setEnDetalle(false); window.scrollTo({ top: 0 }); };
   const boton = (p: Pago) => <button type="button" key={p.id} aria-pressed={pago?.id === p.id} className={`pg ${pago?.id === p.id ? "on" : ""}`} onClick={() => elegir(p.id)}>
     <span className="row entre nowrap"><strong>{nombreCliente(datos, p.cliente_id)}</strong><strong className="num">{formatBs(p.monto)}</strong></span>
-    <span className="sm mu">{nombreMedio(p.medio)} · {cuandoFue(p.creado_en, datos.hoy)}</span>
+    <span className="sm mu">{nombreMedio(p.medio)} · {cuandoFue(p.creado_en, datos.hoy)}{p.evidencia_id == null && " · sin comprobante"}</span>
   </button>;
   const linea = (p: Pago, clase: string) => <button type="button" key={p.id} className="linea-pago" onClick={() => elegir(p.id)}>
     <span>{nombreCliente(datos, p.cliente_id)} · {nombreMedio(p.medio)}</span><span className={`num ${clase}`}>{formatBs(p.monto)}</span>
@@ -52,28 +90,65 @@ export function PantallaPagos({ inicial }: { inicial?: number }) {
     <header className="col solo-escritorio"><h1 className="h1">Pagos por verificar</h1><span className="mu">Pagos que registraron caja o los vendedores. Bajan la deuda recién cuando los confirmas.</span></header>
     {cargando ? <Cargando texto="Consultando pagos…" />
       : datos.pagos === null ? <NoDisponible que="Pagos" onRetry={() => void recargar()} />
-      : <div className="pagos">
+      : <div className={`pagos ${enDetalle ? "con-detalle" : ""}`}>
         <section aria-label="Lista de pagos" className="col pagos-lista">
+          <Buscador valor={filtros.busqueda} onChange={(v) => cambiar("busqueda", v)} etiqueta="Cliente o referencia" />
+          <div className="row filtros-movil solo-movil">
+            <button type="button" className="chip" aria-haspopup="dialog" onClick={() => setHojaFiltros(true)}>Filtros{activos.length > 0 && ` · ${activos.length}`}</button>
+            {activos.map((a) => <button type="button" key={a.clave} className="chip on" aria-label={`Quitar filtro ${a.etiqueta}`}
+              onClick={() => irA({ ...filtros, [a.clave]: FILTROS_PAGOS_INICIALES[a.clave] })}>{a.etiqueta} ✕</button>)}
+          </div>
+          <div className="row solo-escritorio" role="group" aria-label="Filtros de pagos">
+            <select className="select" aria-label="Estado" value={filtros.estado} onChange={(e) => cambiar("estado", e.target.value as EstadoPagoFiltro)}>
+              {ESTADO_PAGO_OPCIONES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+            <select className="select" aria-label="Período de confirmados" value={filtros.periodo} onChange={(e) => cambiar("periodo", e.target.value as PeriodoConfirmados)}>
+              {PERIODO_OPCIONES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+            <select className="select" aria-label="Medio de pago" value={filtros.medio} onChange={(e) => cambiar("medio", e.target.value)}>
+              <option value="">Todos los medios</option>{medios.map((m) => <option key={m} value={m}>{nombreMedio(m)}</option>)}</select>
+            <select className="select" aria-label="Comprobante" value={filtros.comprobante} onChange={(e) => cambiar("comprobante", e.target.value as ComprobanteFiltro)}>
+              {COMPROBANTE_OPCIONES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+            <select className="select" aria-label="Ordenar por" value={filtros.orden} onChange={(e) => cambiar("orden", e.target.value as OrdenPagos)}>
+              {ORDEN_PAGOS_OPCIONES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+            {filtrado && <button type="button" className="lk" onClick={quitarFiltros}>Quitar filtros</button>}
+          </div>
           <span className="lbl">POR VERIFICAR · {pendientes!.length}</span>
           {pendientes!.map(boton)}
-          {pendientes!.length === 0 && <div className="card todo-verificado">No quedan pagos por verificar.</div>}
-          <span className="lbl">CONFIRMADOS HOY · {confirmados!.length}</span>
-          <div className="card lista">{confirmados!.length ? confirmados!.map((p) => linea(p, "verde")) : <span className="sm mu relleno">Todavía no hay pagos confirmados hoy.</span>}</div>
+          {pendientes!.length === 0 && <div className="card todo-verificado">{filtrado ? "Ningún pago por verificar coincide." : "No quedan pagos por verificar."}</div>}
+          <span className="lbl">{tituloConfirmados} · {confirmados!.length}</span>
+          <div className="card lista">{confirmados!.length ? confirmados!.map((p) => linea(p, "verde")) : <span className="sm mu relleno">{filtrado ? "Ningún pago confirmado coincide." : "Todavía no hay pagos confirmados hoy."}</span>}</div>
           {rechazados!.length > 0 && <><span className="lbl">RECHAZADOS</span><div className="card lista">{rechazados!.map((p) => linea(p, "rojo"))}</div></>}
         </section>
         {pago ? <DetallePago key={pago.id} pago={pago} datos={datos} supabase={supabase} onCambio={recargar} onVentana={setVentana}
-          siguiente={pendientes!.find((p) => p.id !== pago.id)?.id ?? null} onSiguiente={setElegido} onFijar={() => setElegido(pago.id)} />
-          : <div className="pagos-detalle"><Vacio>{elegido ? "Ese pago ya no está en la lista." : "Selecciona un pago."}</Vacio></div>}
+          siguiente={pendientes!.find((p) => p.id !== pago.id)?.id ?? null} onSiguiente={setElegido} onFijar={() => setElegido(pago.id)} onVolver={volverALista} />
+          : <div className="pagos-detalle col">
+            <button type="button" className="lk solo-movil" onClick={volverALista}>‹ Volver a la lista</button>
+            <Vacio>{elegido ? "Ese pago ya no está en la lista." : "Selecciona un pago."}</Vacio></div>}
       </div>}
+    {hojaFiltros && visibles && <Ventana titulo="Filtros y orden" onClose={() => setHojaFiltros(false)} botones={<>
+      {filtrado && <button type="button" className="b2" onClick={quitarFiltros}>Quitar filtros</button>}
+      <button type="button" className="b1" onClick={() => setHojaFiltros(false)}>Ver {visibles.length} {visibles.length === 1 ? "pago" : "pagos"}</button>
+    </>}>
+      {([
+        ["Estado", "estado", ESTADO_PAGO_OPCIONES],
+        ["Confirmados de", "periodo", PERIODO_OPCIONES],
+        ["Comprobante", "comprobante", COMPROBANTE_OPCIONES],
+        ["Medio de pago", "medio", [{ value: "", label: "Todos" }, ...medios.map((m) => ({ value: m, label: nombreMedio(m) }))]],
+        ["Ordenar por", "orden", ORDEN_PAGOS_OPCIONES],
+      ] as [string, Exclude<keyof FiltrosPagos, "busqueda">, { value: string; label: string }[]][]).map(([titulo, clave, opciones]) =>
+        <div className="col" key={clave} role="group" aria-label={titulo}><span className="campo">{titulo}</span>
+          <div className="row">{opciones.map((o) => <button type="button" key={o.value} aria-pressed={filtros[clave] === o.value}
+            className={`chip ${filtros[clave] === o.value ? "on" : ""}`} onClick={() => irA({ ...filtros, [clave]: o.value })}>{o.label}</button>)}</div>
+        </div>)}
+    </Ventana>}
   </div>;
 }
 
-function DetallePago({ pago, datos, supabase, onCambio, onVentana, siguiente, onSiguiente, onFijar }: {
+function DetallePago({ pago, datos, supabase, onCambio, onVentana, siguiente, onSiguiente, onFijar, onVolver }: {
   pago: Pago; datos: Cobros; supabase: SupabaseClient<any, any>; onCambio: () => Promise<void>; onVentana: (abierta: boolean) => void;
-  siguiente: number | null; onSiguiente: (id: number) => void; onFijar: () => void;
+  siguiente: number | null; onSiguiente: (id: number) => void; onFijar: () => void; onVolver: () => void;
 }) {
   const avisar = useAviso();
-  const [ventana, setVentana] = useState<"comprobante" | "rechazo" | "aplicar" | null>(null);
+  const [ventana, setVentana] = useState<"comprobante" | "adjuntar" | "rechazo" | "aplicar" | null>(null);
   const [comprobante, setComprobante] = useState<Comprobante | null | undefined | "error">(undefined);
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +156,8 @@ function DetallePago({ pago, datos, supabase, onCambio, onVentana, siguiente, on
   const pendiente = pago.estado === "PROPUESTO";
   const rechazado = pago.estado === "RECHAZADO";
   const puede = puedeConfirmarPagos(datos.rol);
+  const gestiona = puedeGestionarEvidencia(datos.rol);
+  const tieneComprobante = Boolean(comprobante && comprobante !== "error");
   const cliente = datos.clientes?.find((c) => c.cliente_id === pago.cliente_id);
   const nombre = nombreCliente(datos, pago.cliente_id);
   const saldo = cliente ? dec(cliente.saldo_confirmado) : null;
@@ -129,7 +206,28 @@ function DetallePago({ pago, datos, supabase, onCambio, onVentana, siguiente, on
     finally { setOcupado(false); }
   }
 
-  return <section aria-label="Detalle del pago" className="card pagos-detalle">
+  /** Sube el archivo y recién entonces lo vincula al pago. El comprobante anterior, si había, queda guardado. */
+  async function adjuntar(file: File) {
+    onFijar();
+    const subida = await subirEvidencia(supabase, `pagos/${pago.id}`, file, datos.usuario);
+    if (subida.error || !subida.data) throw new Error(subida.error ?? "No se pudo subir el archivo.");
+    let respuesta: Response;
+    try {
+      respuesta = await fetch(`/api/pagos/${pago.id}/comprobante`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ evidencia_id: subida.data.evidenciaId }),
+      });
+    } catch { throw new Error("El archivo se subió pero no se pudo asociar al pago (sin conexión con el servidor)."); }
+    if (!respuesta.ok) {
+      const body = await respuesta.json().catch(() => ({}));
+      throw new Error(body.error ?? "El archivo se subió pero no se pudo asociar al pago.");
+    }
+    setVentana(null);
+    avisar(tieneComprobante ? "Comprobante reemplazado" : "Comprobante adjuntado al pago");
+    await onCambio();
+  }
+
+  return <section aria-label="Detalle del pago" className="card pagos-detalle aparece">
+    <button type="button" className="lk solo-movil" onClick={onVolver}>‹ Volver a la lista</button>
     <div className="row entre inicio-vertical">
       <div className="col">
         <span className="sm mu">{nombreMedio(pago.medio)} · registrado por {registradoPor(datos, pago)} · {cuandoFue(pago.creado_en, datos.hoy)}</span>
@@ -143,10 +241,19 @@ function DetallePago({ pago, datos, supabase, onCambio, onVentana, siguiente, on
     </div>
 
     <div className="row estirado">
-      <button type="button" className="comprobante" disabled={!comprobante || comprobante === "error"} onClick={() => setVentana("comprobante")}>
-        <span>{comprobante === undefined ? "Consultando comprobante…" : comprobante === "error" ? "Comprobante no disponible" : comprobante === null ? "Sin comprobante en Hermes" : comprobante.nombre}</span>
-        {comprobante && comprobante !== "error" && <span className="ver">Ver en grande</span>}
-      </button>
+      <div className="comprobante-bloque">
+        {comprobante === null && gestiona
+          ? <div className="comprobante">
+            <strong>Sin comprobante en Hermes</strong>
+            <span className="xs mu">Adjunta la foto o el PDF del voucher para que quien confirme pueda contrastarlo.</span>
+            <button type="button" className="b1" disabled={ocupado} onClick={() => setVentana("adjuntar")}>Adjuntar comprobante</button>
+          </div>
+          : <button type="button" className="comprobante" disabled={!tieneComprobante} onClick={() => setVentana("comprobante")}>
+            <span>{comprobante === undefined ? "Consultando comprobante…" : comprobante === "error" ? "Comprobante no disponible" : comprobante === null ? "Sin comprobante en Hermes" : comprobante.nombre}</span>
+            {tieneComprobante && <span className="ver">Ver en grande</span>}
+          </button>}
+        {tieneComprobante && pendiente && gestiona && <button type="button" className="lk" disabled={ocupado} onClick={() => setVentana("adjuntar")}>Reemplazar comprobante</button>}
+      </div>
       <div className="col aplica">
         <span className="campo">Se aplica a</span>
         {pago.no_imputar ? <div className="destino col">
@@ -181,7 +288,8 @@ function DetallePago({ pago, datos, supabase, onCambio, onVentana, siguiente, on
           <strong className="num">{despues ? formatBs(Decimal.max(0, despues).toFixed(2)) : "No disponible"}</strong>
           {despues?.lt(0) && <span className="xs">{formatBs(despues.abs().toFixed(2))} a favor</span>}</div>
       </div>
-      {puede ? <div className="row fin-fila">
+      {puede && comprobante === null && <p className="aviso-ambar">Este pago no tiene comprobante. Puedes confirmarlo si ya verificaste el dinero por otro medio.</p>}
+      {puede ? <div className="row fin-fila acciones-pago">
         <button type="button" className="b2" disabled={ocupado} onClick={() => setVentana("rechazo")}>Rechazar con motivo</button>
         <button type="button" className="b1" disabled={ocupado} onClick={() => void ejecutar("confirmar_pago", { p_pago_id: pago.id, p_usuario: datos.usuario }, `Pago confirmado: la deuda de ${nombre} bajó ${formatBs(pago.monto)}`)}>
           {ocupado ? "Guardando…" : "Confirmar pago"}</button>
@@ -200,6 +308,8 @@ function DetallePago({ pago, datos, supabase, onCambio, onVentana, siguiente, on
 
     {ventana === "comprobante" && comprobante && comprobante !== "error" && <VisorComprobante supabase={supabase} comprobante={comprobante}
       subtitulo={`${nombre} · ${nombreMedio(pago.medio)} · ${formatBs(pago.monto)}`} onClose={() => setVentana(null)} />}
+    {ventana === "adjuntar" && <VentanaAdjuntar reemplazo={tieneComprobante} subtitulo={`${nombre} · ${nombreMedio(pago.medio)} · ${formatBs(pago.monto)}`}
+      onClose={() => setVentana(null)} onSubir={adjuntar} />}
     {ventana === "rechazo" && <VentanaRechazo subtitulo={`${nombre} · ${formatBs(pago.monto)} · ${nombreMedio(pago.medio)}`} onClose={() => setVentana(null)}
       onRechazar={async (motivo) => {
         onFijar();
@@ -237,6 +347,49 @@ function VisorComprobante({ supabase, comprobante, subtitulo, onClose }: { supab
     {url === null && <NoDisponible que="Comprobante" onRetry={() => setIntento((n) => n + 1)} />}
     {url && (pdf ? <iframe className="visor" src={url} title={comprobante.nombre} /> : <img className="visor" src={url} alt={`Comprobante ${comprobante.nombre}`} />)}
     {url && <a href={url} target="_blank" rel="noopener noreferrer">Abrir en otra pestaña</a>}
+  </Ventana>;
+}
+
+function VentanaAdjuntar({ reemplazo, subtitulo, onClose, onSubir }: {
+  reemplazo: boolean; subtitulo: string; onClose: () => void; onSubir: (file: File) => Promise<void>;
+}) {
+  const [archivo, setArchivo] = useState<File | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [subiendo, setSubiendo] = useState(false);
+  const elegir = (file: File | undefined) => {
+    if (!file) return;
+    const invalido = validarArchivo(file);
+    setError(invalido);
+    setArchivo(invalido ? null : file);
+  };
+  async function subir() {
+    if (!archivo) return;
+    setSubiendo(true); setError(null);
+    try { await onSubir(archivo); }
+    catch (e) { setError(mensajeError(e)); setSubiendo(false); }
+  }
+  const megas = archivo ? `${(archivo.size / (1024 * 1024)).toFixed(1).replace(".", ",")} MB` : "";
+  return <Ventana titulo={reemplazo ? "Reemplazar comprobante" : "Adjuntar comprobante"} subtitulo={subtitulo}
+    onClose={() => { if (!subiendo) onClose(); }} botones={<>
+      <button type="button" className="b2" disabled={subiendo} onClick={onClose}>Cancelar</button>
+      <button type="button" className="b1" disabled={!archivo || subiendo} onClick={() => void subir()}>
+        {subiendo ? "Subiendo…" : reemplazo ? "Reemplazar" : "Adjuntar al pago"}</button>
+    </>}>
+    {subiendo && archivo ? <div className="subiendo" role="status"><span className="giro" aria-hidden="true" />Subiendo {archivo.name}…</div>
+      : archivo ? <div className="destino row entre nowrap aparece">
+        <div className="col"><strong className="sm">{archivo.name}</strong><span className="xs mu">{megas}</span></div>
+        <button type="button" className="lk" onClick={() => setArchivo(null)}>Cambiar</button>
+      </div>
+      : <div className="adjuntar-opciones">
+        <label className="adjuntar-opcion solo-movil">Tomar foto
+          <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(e) => elegir(e.target.files?.[0])} /></label>
+        <label className="adjuntar-opcion">Elegir foto o PDF<span className="xs mu">JPEG, PNG, WebP o PDF · hasta 20 MB</span>
+          <input type="file" accept={MIME_PERMITIDOS.join(",")} onChange={(e) => elegir(e.target.files?.[0])} /></label>
+      </div>}
+    <p className="aviso-ambar">{reemplazo
+      ? "El comprobante anterior queda guardado. Reemplazar no confirma el pago ni cambia el saldo."
+      : "Adjuntar no confirma el pago ni cambia el saldo. El archivo queda vinculado a este pago."}</p>
+    {error && <span role="alert" className="error">{error}</span>}
   </Ventana>;
 }
 
