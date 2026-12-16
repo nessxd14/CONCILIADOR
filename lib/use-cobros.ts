@@ -120,27 +120,49 @@ async function enTrozos<T>(ids: number[], n: number, consulta: (parte: number[])
   return partes.flat();
 }
 
-/** `confirmadosDias` amplía la ventana de pagos confirmados (por defecto solo hoy; /pagos pide 30). */
-export async function leerCobros(supabase: ReturnType<typeof createClient>, confirmadosDias = 1): Promise<Cobros> {
+/** Cuánto se reutiliza lo que casi no cambia entre recargas automáticas. */
+export const VIDA_CACHE_MS = 10 * 60_000;
+
+/**
+ * Lo que una recarga automática puede reutilizar de la anterior: la sesión (usuario, rol y nombre)
+ * y el respaldo de los pedidos que ya estaban completos. Una recarga pedida por el usuario lo descarta.
+ */
+export type CacheCobros = {
+  sesion?: { valor: { user: { id: string; email?: string } | null; rol: Rol | null }; nombre: string | null; en: number };
+  respaldo?: { completos: Map<number, ResumenRespaldo>; en: number };
+};
+
+/** Un respaldo completo y sin pendientes no cambia salvo que se borre un documento. */
+export const respaldoEstable = (r: ResumenRespaldo) => r.completo && r.pendientes === 0 && !r.espera_pago;
+
+/**
+ * `confirmadosDias` amplía la ventana de pagos confirmados (por defecto solo hoy; /pagos pide 30).
+ * `cache` se lee y se actualiza en el lugar.
+ */
+export async function leerCobros(supabase: ReturnType<typeof createClient>, confirmadosDias = 1, cache: CacheCobros = {}): Promise<Cobros> {
+  const ahora = Date.now();
   const hoy = hoyLocal();
   const desdeHoy = `${hoy}T00:00:00-04:00`;
   const hace30 = new Date(Date.now() - 30 * 86400000).toISOString();
   const desdeConfirmados = confirmadosDias > 1 ? new Date(Date.now() - confirmadosDias * 86400000).toISOString() : desdeHoy;
 
-  const sesion = await intentar(async () => {
+  // La sesión se valida contra el servidor como mucho cada 10 minutos; las políticas de la base siguen protegiendo cada consulta.
+  const sesionGuardada = cache.sesion && ahora - cache.sesion.en < VIDA_CACHE_MS ? cache.sesion : null;
+  const sesion = sesionGuardada ? sesionGuardada.valor : await intentar(async () => {
     const s = await obtenerSesionHermes(supabase);
     if (s.error) throw s.error;
     return s.data;
   });
-  const nombre = sesion?.user
-    ? await intentar(async () => {
+  const leerNombre = sesionGuardada ? Promise.resolve(sesionGuardada.nombre) : sesion?.user
+    ? intentar(async () => {
         const { data } = await supabase.schema("public").from("perfil").select("nombre").eq("id", sesion.user!.id).maybeSingle();
         return String((data as { nombre?: string } | null)?.nombre ?? "").trim().split(/\s+/)[0] ?? "";
       })
-    : null;
+    : Promise.resolve(null);
 
   let errorCartera: string | null = null;
-  const [clientes, clientesHermes, partidas, pedidos, pagos] = await Promise.all([
+  const [nombre, clientes, clientesHermes, partidas, pedidos, pagos] = await Promise.all([
+    leerNombre,
     intentar(() => filas<VClienteCartera>((a, b) => supabase.from("v_cliente_cartera").select("*").in("categoria", [...CATEGORIAS_CONCILIADOR]).order("cliente").order("cliente_id").range(a, b))
       .catch((e) => { errorCartera = mensajeError(e); throw e; })),
     intentar(() => filas<ClienteHermes>((a, b) => supabase.from("cliente").select("id, nombre, categoria, pos_cliente_id").order("id").range(a, b))),
@@ -156,19 +178,12 @@ export async function leerCobros(supabase: ReturnType<typeof createClient>, conf
     }),
   ]);
 
-  const idsPagos = pagos?.map((p) => p.id) ?? [];
-  const aplicaciones = pagos === null ? null : await intentar(() =>
-    enTrozos<Aplicacion>(idsPagos, 200, (ids) => supabase.from("pago_aplicacion").select("pago_id, partida_id, monto").in("pago_id", ids)));
+  if (sesion?.user && !sesionGuardada) cache.sesion = { valor: sesion, nombre, en: ahora };
 
+  const idsPagos = pagos?.map((p) => p.id) ?? [];
   // RLS solo deja ver otros perfiles al administrador; sin nombre se muestra "Seller".
   const autores: Record<string, string> = {};
   const uuids = [...new Set((pagos ?? []).map((p) => p.creado_por).filter((v) => /^[0-9a-f-]{36}$/i.test(v)))];
-  if (uuids.length) {
-    await intentar(async () => {
-      const { data } = await supabase.schema("public").from("perfil").select("id, nombre").in("id", uuids);
-      for (const p of (data ?? []) as { id: string; nombre: string }[]) autores[p.id] = p.nombre;
-    });
-  }
 
   const idsPedidos = pedidos?.map((p) => p.id) ?? [];
   const idsAbiertos = pedidos?.filter((p) => p.estado === "ABIERTO").map((p) => p.id) ?? [];
@@ -177,15 +192,30 @@ export async function leerCobros(supabase: ReturnType<typeof createClient>, conf
   const idsDespachados = pedidos?.filter((p) => p.estado !== "CANCELADO" && (p.estado === "COMPLETADO" || entregados.has(p.id))).map((p) => p.id) ?? [];
   const deudores = clientes?.filter((c) => Number(c.saldo_confirmado) > 0).map((c) => c.cliente_id) ?? [];
 
-  const [preparacion, notas, revisiones, resumen, seguimiento] = await Promise.all([
+  // Los respaldos completos de la recarga anterior no se vuelven a pedir (los despachados crecen sin parar).
+  const vigentes = cache.respaldo && ahora - cache.respaldo.en < VIDA_CACHE_MS ? cache.respaldo : null;
+  const porConsultar = idsDespachados.filter((id) => !vigentes?.completos.has(id));
+
+  // Todo lo que sigue depende solo de la primera ronda: va en paralelo.
+  const [aplicaciones, , preparacion, notas, revisiones, resumen, seguimiento] = await Promise.all([
+    pagos === null ? Promise.resolve(null) : intentar(() =>
+      enTrozos<Aplicacion>(idsPagos, 200, (ids) => supabase.from("pago_aplicacion").select("pago_id, partida_id, monto").in("pago_id", ids))),
+    uuids.length ? intentar(async () => {
+      const { data } = await supabase.schema("public").from("perfil").select("id, nombre").in("id", uuids);
+      for (const p of (data ?? []) as { id: string; nombre: string }[]) autores[p.id] = p.nombre;
+    }) : Promise.resolve(null),
     intentar(() => enTrozos<Preparacion>(idsAbiertos, 200, (ids) => supabase.schema("public").from("almacen_preparacion").select("pedido_id, preparado_en, verificado_en").in("pedido_id", ids))),
     intentar(() => filas<{ partida_id: number }>((a, b) => supabase.from("movimiento_cuenta").select("partida_id").eq("tipo", "NOTA_CREDITO").not("partida_id", "is", null).order("id").range(a, b))),
     intentar(() => enTrozos<Revision>(idsPedidos, 1000, (ids) => supabase.rpc("pedidos_revisados", { p_pedido_ids: ids }))),
     pedidos === null ? Promise.resolve(null) : intentar(async () => {
-      const res = await enTrozos<ResumenRespaldo>(idsDespachados, 200, (ids) => supabase.schema("public").rpc("pedido_respaldo_resumen", { p_pedido_ids: ids }));
+      const res = await enTrozos<ResumenRespaldo>(porConsultar, 200, (ids) => supabase.schema("public").rpc("pedido_respaldo_resumen", { p_pedido_ids: ids }));
       // Sin permiso de lectura la función devuelve vacío: no es "todo completo".
-      if (idsDespachados.length && !res.length) throw new Error("Sin lectura de respaldos");
-      return res;
+      if (porConsultar.length && !res.length) throw new Error("Sin lectura de respaldos");
+      const reutilizados = idsDespachados.flatMap((id) => (vigentes?.completos.has(id) ? [vigentes.completos.get(id)!] : []));
+      const completos = new Map(reutilizados.map((r) => [r.pedido_id, r]));
+      for (const r of res) if (respaldoEstable(r)) completos.set(r.pedido_id, r);
+      cache.respaldo = { completos, en: vigentes?.en ?? ahora };
+      return [...reutilizados, ...res];
     }),
     clientes === null ? Promise.resolve(null) : intentar(() => enTrozos<Seguimiento>(deudores, 1000, (ids) => supabase.rpc("cobro_seguimiento_actual", { p_cliente_ids: ids }))),
   ]);
@@ -221,14 +251,17 @@ export const confirmadosHoy = (d: Cobros) =>
   d.pagos?.filter((p) => (p.estado === "CONFIRMADO" || p.estado === "ACREDITADO") && p.confirmado_en && diaLaPaz(p.confirmado_en) === d.hoy) ?? null;
 
 export function useCobros(pausado = false, confirmadosDias = 1) {
+  const cache = useRef<CacheCobros>({});
   const supabase = useMemo(() => createClient(), []);
   const [datos, setDatos] = useState<Cobros>(VACIO);
   const [cargando, setCargando] = useState(true);
   const enCurso = useRef<Promise<void> | null>(null);
 
-  function recargar(): Promise<void> {
-    if (enCurso.current) return enCurso.current.then(() => recargar());
-    const consulta = leerCobros(supabase, confirmadosDias)
+  /** `fresco`: lo pide el usuario o una acción suya, así que no se reutiliza ningún respaldo guardado. */
+  function recargar(fresco: unknown = true): Promise<void> {
+    if (enCurso.current) return enCurso.current.then(() => recargar(fresco));
+    if (fresco !== false) cache.current.respaldo = undefined;
+    const consulta = leerCobros(supabase, confirmadosDias, cache.current)
       .then((d) => {
         setDatos(d);
         // El menú muestra el mismo número que la pantalla.
@@ -241,7 +274,7 @@ export function useCobros(pausado = false, confirmadosDias = 1) {
     return consulta;
   }
 
-  useHermesRefresh(() => enCurso.current ?? recargar(), !cargando && !pausado, 60_000);
+  useHermesRefresh(() => enCurso.current ?? recargar(false), !cargando && !pausado, 60_000);
   useEffect(() => { void recargar(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [supabase]);
 
   return { datos, cargando, recargar, supabase };

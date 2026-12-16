@@ -58,16 +58,16 @@ describe("useActividad — ventana móvil de 'Últimas 24 horas'", () => {
     expect(primero).toBe(new Date("2026-10-08T12:00:00Z").toISOString());
 
     // Avanza 2 horas de reloj y deja correr el refresco periódico de
-    // useHermesRefresh (cada 15s) — no se cambia el período ni se vuelve a
+    // useHermesRefresh (cada 60s) — no se cambia el período ni se vuelve a
     // montar el componente. El intervalo venía contando desde el montaje,
-    // así que dispara 15s después del nuevo "ahora", no exactamente en él.
+    // así que dispara 60s después del nuevo "ahora", no exactamente en él.
     vi.setSystemTime(new Date("2026-10-09T14:00:00Z"));
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(60_000);
     });
 
     const segundo = gteLog[gteLog.length - 1];
-    const esperado = new Date("2026-10-08T14:00:15Z").toISOString();
+    const esperado = new Date("2026-10-08T14:01:00Z").toISOString();
     expect(segundo).toBe(esperado);
     // La diferencia real es ~2 horas, no 0: el límite se recalculó de nuevo.
     expect(new Date(segundo).getTime() - new Date(primero).getTime()).toBeGreaterThan(1.9 * 60 * 60 * 1000);
